@@ -3,6 +3,7 @@ name = "r-drive"
 version = "0.1.0"
 description = "Bagikan folder di PC ini sebagai drive untuk PC lain di LAN"
 authors = ["RudyCity"]
+license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.77"
 

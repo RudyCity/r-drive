@@ -156,3 +156,8 @@ Lalu jalankan `scripts/test-webdav.ps1 -Port 8099 -Token tokentest123 -Mode prot
 | Pasang gagal, kode 1219 | Sudah ada koneksi ke host itu dengan kredensial lain. `net use X: /delete` dulu. |
 | Drive huruf tidak bisa dipakai | Huruf itu sudah dipakai drive lain. Pilih huruf lain. |
 | Token salah | Token berganti tiap sesi. Salin ulang dari panel Bagikan. |
+
+## Lisensi
+
+Apache License 2.0. Teks lengkapnya ada di [LICENSE](LICENSE).
+Copyright 2026 RudyCity.

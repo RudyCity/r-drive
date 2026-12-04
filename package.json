@@ -4,6 +4,7 @@
     "version":  "0.1.0",
     "type":  "module",
     "description":  "Bagikan folder di satu PC, pakai sebagai drive di PC lain lewat LAN.",
+    "license":  "Apache-2.0",
     "scripts":  {
                     "dev":  "vite",
                     "build":  "tsc --noEmit \u0026\u0026 vite build",
