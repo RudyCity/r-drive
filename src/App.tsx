@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityDock } from './components/ActivityDock'
+import { DriveTab } from './components/DriveTab'
+import { MountPanel } from './components/MountPanel'
+import { SharePanel } from './components/SharePanel'
+import { StatusDot, Tag } from './components/Status'
+import { ThemeToggle } from './components/ThemeToggle'
+import { createBridge } from './lib/api'
+import type { ActivityEntry, ActivityEvent, Peer, PlatformInfo, ShareSession } from './lib/types'
+
+type Theme = 'graphite' | 'paper'
+
+const THEME_KEY = 'rdrive.theme'
+const MAX_ACTIVITY = 200
+
+function initialTheme(): Theme {
+  const saved = window.localStorage.getItem(THEME_KEY)
+  if (saved === 'graphite' || saved === 'paper') return saved
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'paper' : 'graphite'
+}
+
+export function App() {
+  const bridge = useMemo(() => createBridge(), [])
+  const [platform, setPlatform] = useState<PlatformInfo | null>(null)
+  const [platformError, setPlatformError] = useState(false)
+  const [session, setSession] = useState<ShareSession | null>(null)
+  const [peers, setPeers] = useState<Peer[]>([])
+  const [activities, setActivities] = useState<ActivityEntry[]>([])
+  const [theme, setTheme] = useState<Theme>(initialTheme)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const nextId = useRef(1)
+
+  const pushActivity = useCallback((event: ActivityEvent) => {
+    setActivities((current) => {
+      const entry: ActivityEntry = { ...event, id: nextId.current }
+      nextId.current += 1
+      return [entry, ...current].slice(0, MAX_ACTIVITY)
+    })
+  }, [])
+
+  const refreshPlatform = useCallback(() => {
+    bridge
+      .platform()
+      .then((info) => {
+        setPlatform(info)
+        setPlatformError(false)
+      })
+      .catch(() => setPlatformError(true))
+  }, [bridge])
+
+  useEffect(() => {
+    refreshPlatform()
+  }, [refreshPlatform])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem(THEME_KEY, theme)
+  }, [theme])
+
+  useEffect(() => {
+    const offActivity = bridge.onActivity(pushActivity)
+    const offPeers = bridge.onPeers(setPeers)
+    const offShare = bridge.onShareState(setSession)
+    void bridge
+      .listPeers()
+      .then(setPeers)
+      .catch(() => setPeers([]))
+    void bridge
+      .shareStatus()
+      .then(setSession)
+      .catch(() => setSession(null))
+    return () => {
+      offActivity()
+      offPeers()
+      offShare()
+    }
+  }, [bridge, pushActivity])
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (!session) return
+    const timer = setInterval(() => {
+      void bridge
+        .shareStatus()
+        .then((latest) => {
+          if (latest) setSession(latest)
+        })
+        .catch(() => undefined)
+    }, 2500)
+    return () => clearInterval(timer)
+  }, [bridge, session])
+
+  const webClientRunning = platform?.webClientRunning ?? false
+  const isDemo = bridge.mode === 'demo'
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <DriveTab letter="r" mark accent />
+          <span className="brand-name">
+            r<span className="dot">.</span>drive
+          </span>
+        </div>
+        <div className="hostline">
+          <span className="hostline-label">PC ini</span>
+          <span className="hostline-ip">
+            {platform ? `${platform.hostname} / ${platform.addresses[0] ?? 'tanpa alamat IP'}` : 'mendeteksi...'}
+          </span>
+        </div>
+        <div className="topbar-actions">
+          {isDemo ? (
+            <Tag tone="warning" >
+              <StatusDot tone="warn" /> mode demo
+            </Tag>
+          ) : null}
+          {platformError ? (
+            <Tag tone="danger">
+              <StatusDot tone="off" /> backend tidak terbaca
+            </Tag>
+          ) : (
+            <Tag tone={webClientRunning ? 'success' : 'neutral'}>
+              <StatusDot tone={webClientRunning ? 'live' : 'off'} />
+              {webClientRunning ? 'WebDAV aktif' : 'WebDAV belum aktif'}
+            </Tag>
+          )}
+          <ThemeToggle theme={theme} onToggle={() => setTheme(theme === 'graphite' ? 'paper' : 'graphite')} />
+        </div>
+      </header>
+
+      <main className="workspace">
+        <SharePanel bridge={bridge} platform={platform} session={session} onSession={setSession} nowMs={nowMs} />
+        <span className="route-marker" aria-hidden="true">
+          {'\u25B8'}
+        </span>
+        <MountPanel bridge={bridge} platform={platform} peers={peers} onPlatformRefresh={refreshPlatform} />
+      </main>
+
+      <ActivityDock entries={activities} onClear={() => setActivities([])} />
+    </div>
+  )
+}

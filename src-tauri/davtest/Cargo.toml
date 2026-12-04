@@ -1,0 +1,16 @@
+[package]
+name = "davtest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Crate uji terpisah untuk menjalankan src/dav.rs tanpa Tauri,
+# supaya protokol WebDAV bisa diuji lewat HTTP sungguhan.
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "fs", "io-util", "time", "signal"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+axum = { version = "0.7", default-features = false, features = ["http1", "tokio"] }
+httpdate = "1"
+rand = "0.8"
+percent-encoding = "2"

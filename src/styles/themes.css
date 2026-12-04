@@ -1,0 +1,78 @@
+/**
+ * Tema r-drive: graphite (gelap, default) dan paper (terang).
+ * Keduanya wajib lolos: kontras teks AA, fokus terlihat, border terbaca.
+ */
+
+[data-theme='graphite'] {
+  color-scheme: dark;
+
+  --rd-canvas: #0e0d0c;
+  --rd-surface: #161512;
+  --rd-surface-elevated: #1e1c18;
+  --rd-surface-overlay: #272420;
+  --rd-surface-pressed: #322e28;
+
+  --rd-border-subtle: rgba(245, 239, 230, 0.08);
+  --rd-border-standard: rgba(245, 239, 230, 0.15);
+  --rd-border-strong: rgba(245, 239, 230, 0.26);
+
+  --rd-text-primary: #f5efe6;
+  --rd-text-secondary: #b7ab99;
+  --rd-text-tertiary: #9a8f7d;
+  --rd-text-muted: #7d7365;
+  --rd-text-inverse: #171310;
+
+  --rd-accent: #c0714a;
+  --rd-accent-hover: #cf7f57;
+  --rd-accent-text: #e0a277;
+  --rd-accent-contrast: #171310;
+  --rd-accent-wash: rgba(192, 113, 74, 0.14);
+
+  --rd-success: #6fb281;
+  --rd-success-wash: rgba(111, 178, 129, 0.14);
+  --rd-warning: #d3a457;
+  --rd-warning-wash: rgba(211, 164, 87, 0.14);
+  --rd-danger: #de7f66;
+  --rd-danger-wash: rgba(222, 127, 102, 0.14);
+
+  --rd-shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 24px -16px rgba(0, 0, 0, 0.9);
+  --rd-shadow-dialog: 0 24px 64px -32px rgba(0, 0, 0, 0.85);
+  --rd-backdrop: rgba(8, 7, 6, 0.62);
+}
+
+[data-theme='paper'] {
+  color-scheme: light;
+
+  --rd-canvas: #f7f3eb;
+  --rd-surface: #fffcf7;
+  --rd-surface-elevated: #efe8db;
+  --rd-surface-overlay: #e6dccb;
+  --rd-surface-pressed: #d9cbb7;
+
+  --rd-border-subtle: rgba(60, 44, 26, 0.1);
+  --rd-border-standard: rgba(60, 44, 26, 0.18);
+  --rd-border-strong: rgba(60, 44, 26, 0.32);
+
+  --rd-text-primary: #201a14;
+  --rd-text-secondary: #574a3b;
+  --rd-text-tertiary: #6f604e;
+  --rd-text-muted: #8a7a66;
+  --rd-text-inverse: #fff9f2;
+
+  --rd-accent: #9c4a25;
+  --rd-accent-hover: #86401f;
+  --rd-accent-text: #8a3f1f;
+  --rd-accent-contrast: #fff9f2;
+  --rd-accent-wash: rgba(156, 74, 37, 0.1);
+
+  --rd-success: #2f6b41;
+  --rd-success-wash: rgba(47, 107, 65, 0.1);
+  --rd-warning: #8a6218;
+  --rd-warning-wash: rgba(138, 98, 24, 0.12);
+  --rd-danger: #9c3a2a;
+  --rd-danger-wash: rgba(156, 58, 42, 0.1);
+
+  --rd-shadow-raised: 0 1px 2px rgba(60, 44, 26, 0.1), 0 8px 24px -20px rgba(60, 44, 26, 0.35);
+  --rd-shadow-dialog: 0 24px 64px -32px rgba(60, 44, 26, 0.45);
+  --rd-backdrop: rgba(32, 26, 20, 0.42);
+}

@@ -1,0 +1,158 @@
+# r-drive
+
+Bagikan satu folder di PC A, lalu pakai sebagai drive di PC B lewat jaringan lokal.
+Dua arah: PC B juga bisa membagikan foldernya ke PC A.
+
+![r-drive di mode demo](docs/desktop-light.png)
+
+Aplikasi Windows dengan Tauri v2, React, dan Rust. Satu aplikasi untuk dua peran,
+tinggal pilih panel yang dipakai. Semua teks antarmuka berbahasa Indonesia.
+
+## Kenapa
+
+Folder yang ingin dibuka sering ada di PC lain: arsip di laptop lama, folder kerja di
+PC kantor, atau disk eksternal yang menempel ke satu mesin. Share Windows menuntut akun
+dan kadang diblokir kebijakan jaringan. Layanan cloud menuntut internet, dan file
+keluar dari LAN.
+
+r-drive memasang folder itu sebagai huruf drive. Setelah terpasang, Explorer dan
+aplikasi apa pun membukanya seperti drive lokal. Tidak ada unggahan ke server luar.
+
+## Cara kerja
+
+- Sisi bagikan menjalankan server WebDAV di Rust (axum). Yang dibuka hanya folder yang
+  dipilih, di port yang ditentukan, default 8020. Token sesi adalah segmen path pertama,
+  jadi tanpa token yang benar server menjawab 404.
+- Sisi pakai memanggil `net use` ke alamat `\\host@port\token`. Windows menampilkannya
+  sebagai huruf drive biasa.
+- Penemuan share memakai UDP broadcast ke port 47823, jadi PC lain tinggal memilih dari
+  daftar. Jaringan yang memblokir broadcast tetap bisa memakai isian alamat manual.
+
+Metode WebDAV yang dilayani: OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, MOVE,
+COPY, PROPPATCH, LOCK, UNLOCK, termasuk permintaan Range untuk file besar.
+
+## Yang bisa dilakukan
+
+- Pilih folder, port, dan mode hanya baca atau baca tulis.
+- Lihat sesi aktif: alamat, token, jumlah permintaan, dan lama berjalan.
+- Pasang share sebagai huruf drive, buka di Explorer, lalu lepas kembali.
+- Nyalakan layanan WebClient lewat UAC kalau belum menyala.
+- Tema terang dan gelap. Tema gelap ada di [screenshot ini](docs/desktop-dark.png).
+- Dock aktivitas mencatat permintaan WebDAV, pemasangan drive, dan kegagalan.
+
+## Prasyarat
+
+Di kedua PC:
+
+1. Windows 10 atau 11.
+2. Layanan WebClient (WebDAV redirector) menyala. Sekali saja, butuh izin admin.
+   `Start-Service WebClient`, atau pakai tombol "Aktifkan layanan" di aplikasi.
+3. Port yang dipakai (default 8020) diizinkan di Windows Firewall untuk jaringan privat.
+
+Untuk membangun dari source:
+
+- Rust stable dengan toolchain MSVC dan Visual Studio Build Tools (C++ workload).
+- Bun 1.1 atau lebih baru.
+- WebView2 Runtime (sudah ada di Windows 11).
+
+## Menjalankan
+
+```bash
+bun install
+bun run tauri dev      # jendela aplikasi + hot reload UI
+bun run tauri build    # installer NSIS di src-tauri/target/release/bundle/nsis/
+```
+
+Hanya UI di browser (mode demo, tanpa backend):
+
+```bash
+bun run dev            # http://localhost:5173
+```
+
+Mode demo menandai setiap aksi dengan label demo di antarmuka dan tidak menyentuh sistem.
+
+## Memakai
+
+PC A, panel **Bagikan folder**:
+
+1. Pilih folder (default `D:\rudy`), atur port, tentukan hanya baca atau baca tulis.
+2. Tekan **Mulai bagikan**. Aplikasi menampilkan alamat `\\IP@port\token` dan token sesi.
+3. Izinkan port itu di firewall kalau Windows bertanya.
+
+PC B, panel **Pasang sebagai drive**:
+
+1. Pilih share dari daftar yang terdeteksi, atau tempel alamat lengkap dari PC A.
+2. Pilih huruf drive (default `G:`), tekan **Pasang drive**.
+3. Drive muncul di Explorer. Tombol **Buka** dan **Lepas** ada di daftar drive terpasang.
+
+Token adalah segmen path pertama, jadi token salah berarti 404. Token dibuat ulang
+setiap sesi.
+
+## Batasan yang perlu diketahui
+
+- Tauri hanya mendukung toolchain **MSVC**. Percobaan build dengan GNU dan MinGW berhenti
+  di tahap link karena batas ordinal export pada cdylib, jadi .exe resmi butuh Visual
+  Studio Build Tools.
+- Protokolnya WebDAV di atas HTTP tanpa TLS. Aplikasi ini untuk LAN, jangan dibuka ke
+  internet.
+- Satu PC sumber per huruf drive. Windows menolak kredensial berbeda ke host yang sama
+  dalam satu sesi (error 1219); putuskan pemetaan lama dulu.
+- Mode hanya baca menolak PUT, DELETE, MKCOL, MOVE, COPY, PROPPATCH di server.
+- Penemuan share memakai UDP broadcast ke port 47823; jaringan yang memblokir broadcast
+  tetap bisa memakai isian manual.
+- Pemasangan drive butuh layanan WebClient yang menyala. Aplikasi bisa meminta Windows
+  menyalakannya lewat UAC.
+
+## Verifikasi
+
+```bash
+bun run build            # tsc + vite build
+bun run check:ui         # aturan teks dan warna
+bun run verify:ui        # Playwright: 19 cek klik-through, screenshot di verification/
+bun run verify:contrast  # kontras WCAG AA dua tema + target sentuh 44px
+```
+
+Rust:
+
+```bash
+cd src-tauri
+cargo check              # butuh linker MSVC
+```
+
+Server WebDAV diuji tanpa Tauri lewat crate `davtest`:
+
+```bash
+cd src-tauri/davtest
+cargo build
+./target/debug/davtest.exe <folder> 8099 tokentest123          # baca tulis
+./target/debug/davtest.exe <folder> 8098 readonlytok readonly  # hanya baca
+```
+
+Lalu jalankan `scripts/test-webdav.ps1 -Port 8099 -Token tokentest123 -Mode protocol`
+(19 cek) dan `-Mode readonly` (4 cek).
+
+## Struktur proyek
+
+| Bagian | Lokasi |
+|---|---|
+| UI React + Vite | `src/`, `src/components/`, `src/styles/` |
+| Perintah Tauri | `src-tauri/src/lib.rs` |
+| Server WebDAV | `src-tauri/src/dav.rs` |
+| Pemasangan drive | `src-tauri/src/mount.rs` |
+| Sesi bagikan | `src-tauri/src/share.rs` |
+| Penemuan LAN (UDP) | `src-tauri/src/discovery.rs` |
+| Uji server tanpa Tauri | `src-tauri/davtest/` |
+| Skrip verifikasi | `scripts/` |
+| Arah desain | `DESIGN.md` |
+| Aturan agen | `AGENTS.md` |
+
+## Kalau bermasalah
+
+| Gejala | Sebab dan tindakan |
+|---|---|
+| "WebDAV belum aktif" | Layanan WebClient berhenti. Tekan **Aktifkan layanan**, setujui UAC. |
+| Pasang gagal, kode `WEBCLIENT_STOPPED` | Sama seperti di atas. |
+| Pasang gagal, "PC sumber tidak menjawab" | Port tertutup firewall, atau alamat salah. Cek di PC sumber alamat yang ditampilkan. |
+| Pasang gagal, kode 1219 | Sudah ada koneksi ke host itu dengan kredensial lain. `net use X: /delete` dulu. |
+| Drive huruf tidak bisa dipakai | Huruf itu sudah dipakai drive lain. Pilih huruf lain. |
+| Token salah | Token berganti tiap sesi. Salin ulang dari panel Bagikan. |

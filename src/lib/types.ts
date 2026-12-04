@@ -1,0 +1,94 @@
+export type ActivityLevel = 'info' | 'ok' | 'warn' | 'error'
+
+export interface ActivityEvent {
+  atMs: number
+  kind: string
+  message: string
+  level: ActivityLevel
+  detail?: string
+}
+
+export interface ActivityEntry extends ActivityEvent {
+  id: number
+}
+
+export interface ShareSession {
+  folder: string
+  folderName: string
+  port: number
+  token: string
+  unc: string
+  readOnly: boolean
+  requests: number
+  startedAtMs: number
+  urls: string[]
+}
+
+export interface StartShareConfig {
+  folder: string
+  port: number
+  readOnly: boolean
+}
+
+export interface Peer {
+  id: string
+  name: string
+  host: string
+  port: number
+  token: string
+  folderName: string
+  readOnly: boolean
+  lastSeenMs: number
+  unc: string
+}
+
+export interface PlatformInfo {
+  hostname: string
+  addresses: string[]
+  webClientRunning: boolean
+  backend: 'tauri' | 'demo'
+  version: string
+  os: string
+}
+
+export type MountState = 'idle' | 'mounting' | 'mounted' | 'unmounting' | 'error'
+
+export interface MountRecord {
+  drive: string
+  unc: string
+  state: MountState
+  message?: string
+}
+
+export interface MountRequest {
+  drive: string
+  host: string
+  port: number
+  token: string
+}
+
+export interface MountResult {
+  ok: boolean
+  code: string
+  message: string
+  drive?: string
+  unc?: string
+}
+
+export interface Bridge {
+  mode: 'tauri' | 'demo'
+  platform(): Promise<PlatformInfo>
+  pickFolder(): Promise<string | null>
+  startShare(config: StartShareConfig): Promise<ShareSession>
+  stopShare(): Promise<void>
+  shareStatus(): Promise<ShareSession | null>
+  listPeers(): Promise<Peer[]>
+  mountDrive(request: MountRequest): Promise<MountResult>
+  unmountDrive(drive: string): Promise<MountResult>
+  listMounts(): Promise<MountRecord[]>
+  enableWebClient(): Promise<MountResult>
+  openPath(path: string): Promise<void>
+  onActivity(listener: (event: ActivityEvent) => void): () => void
+  onPeers(listener: (peers: Peer[]) => void): () => void
+  onShareState(listener: (session: ShareSession | null) => void): () => void
+}
