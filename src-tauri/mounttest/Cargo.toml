@@ -1,0 +1,10 @@
+[package]
+name = "mounttest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Crate uji terpisah untuk menjalankan src/mount.rs (kode pemetaan drive milik
+# aplikasi) tanpa Tauri, supaya bisa diuji terhadap server WebDAV sungguhan.
+[dependencies]
+serde = { version = "1", features = ["derive"] }

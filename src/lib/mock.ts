@@ -77,6 +77,7 @@ export function createDemoBridge(): Bridge {
         hostname: 'PC-DEMO',
         addresses: ['192.168.1.10'],
         webClientRunning: false,
+        webClientStartType: 'manual',
         backend: 'demo',
         version: '0.1.0',
         os: 'Mode demo browser',

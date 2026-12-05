@@ -57,6 +57,18 @@ export function MountPanel({ bridge, platform, peers, onPlatformRefresh }: Mount
   }, [bridge])
 
   const webClientReady = platform?.webClientRunning ?? false
+  const startType = platform?.webClientStartType ?? 'unknown'
+  const startLabel =
+    startType === 'automatic'
+      ? 'otomatis'
+      : startType === 'manual'
+        ? 'manual'
+        : startType === 'disabled'
+          ? 'dimatikan oleh kebijakan'
+          : 'tidak diketahui'
+  const webClientDisabled = startType === 'disabled'
+  const webClientNeedsAuto = webClientReady && startType !== 'automatic' && !webClientDisabled
+  const enableLabel = webClientReady ? 'Jadikan otomatis' : 'Aktifkan layanan'
 
   const applyAddress = async () => {
     setBusy('address')
@@ -163,9 +175,9 @@ export function MountPanel({ bridge, platform, peers, onPlatformRefresh }: Mount
           title="Gagal memasang"
           actions={
             <>
-              {error.code === 'WEBCLIENT_STOPPED' ? (
+              {error.code === 'WEBCLIENT_STOPPED' || error.code === 'WEBCLIENT_MANUAL' ? (
                 <Button size="sm" onClick={enableWebClient} disabled={busy !== null}>
-                  Aktifkan layanan
+                  {enableLabel}
                 </Button>
               ) : null}
               <Button size="sm" variant="ghost" onClick={() => setError(null)}>
@@ -184,17 +196,36 @@ export function MountPanel({ bridge, platform, peers, onPlatformRefresh }: Mount
         </Alert>
       ) : null}
 
-      {!webClientReady ? (
+      {webClientDisabled ? (
+        <Alert tone="warning" title="Layanan WebDAV dimatikan oleh kebijakan">
+          Status WebClient Disabled, biasanya diatur admin atau Group Policy kantor. Aplikasi tidak bisa
+          menyalakannya. Minta admin mengubah startup layanan menjadi otomatis.
+        </Alert>
+      ) : !webClientReady ? (
         <Alert
           tone="warning"
           title="Layanan WebDAV Windows belum jalan"
           actions={
             <Button size="sm" onClick={enableWebClient} disabled={busy !== null}>
-              {busy === 'enable' ? 'Menyalakan...' : 'Aktifkan layanan'}
+              {busy === 'enable' ? 'Menyiapkan...' : enableLabel}
             </Button>
           }
         >
-          Drive network berbasis WebDAV butuh layanan WebClient. Sekali saja per PC, dan Windows meminta izin admin.
+          Startup layanan sekarang {startLabel}. Sekali saja per PC, Windows akan meminta izin admin,
+          lalu layanan disetel otomatis.
+        </Alert>
+      ) : webClientNeedsAuto ? (
+        <Alert
+          tone="warning"
+          title="Layanan berjalan, tapi tidak otomatis"
+          actions={
+            <Button size="sm" onClick={enableWebClient} disabled={busy !== null}>
+              {busy === 'enable' ? 'Menyiapkan...' : enableLabel}
+            </Button>
+          }
+        >
+          Setelah PC dinyalakan ulang, layanan berhenti dan drive tidak bisa dipasang. Jadikan otomatis
+          sekali saja lewat satu izin admin.
         </Alert>
       ) : null}
 

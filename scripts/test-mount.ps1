@@ -60,10 +60,17 @@ try {
     Assert 'net use /delete melepas drive' ($LASTEXITCODE -eq 0 -and -not (Test-Path "${mountPoint}\")) (($unmount.Trim() -replace '\s+', ' '))
   }
 } finally {
-  & net.exe use "${Drive}:" /delete /y 2>&1 | Out-Null
+  if (Test-Path "${Drive}:\") {
+    & net.exe use "${Drive}:" /delete /y 2>&1 | Out-Null
+  }
   Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
 }
 
 $failed = $results | Where-Object { -not $_.Ok }
 Write-Output ("`n{0}/{1} lulus" -f ($results.Count - $failed.Count), $results.Count)
-if ($failed.Count -gt 0) { exit 1 }
+if ($failed.Count -gt 0) {
+  Write-Output 'GAGAL:'
+  foreach ($item in $failed) { Write-Output ("  - {0}: {1}" -f $item.Name, $item.Detail) }
+  exit 1
+}
+exit 0

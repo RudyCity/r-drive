@@ -46,6 +46,7 @@ export interface PlatformInfo {
   hostname: string
   addresses: string[]
   webClientRunning: boolean
+  webClientStartType: 'automatic' | 'manual' | 'disabled' | 'unknown' | string
   backend: 'tauri' | 'demo'
   version: string
   os: string

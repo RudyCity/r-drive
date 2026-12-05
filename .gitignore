@@ -7,3 +7,4 @@ src-tauri/gen/
 src-tauri/davtest/target/
 verification/*.png
 build-logs/
+src-tauri/mounttest/target/

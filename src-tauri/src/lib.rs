@@ -1,6 +1,7 @@
 mod dav;
 mod discovery;
 mod mount;
+mod proc;
 mod share;
 mod util;
 
@@ -15,6 +16,7 @@ pub struct PlatformInfo {
     hostname: String,
     addresses: Vec<String>,
     web_client_running: bool,
+    web_client_start_type: String,
     backend: String,
     version: String,
     os: String,
@@ -26,6 +28,7 @@ fn platform_info() -> PlatformInfo {
         hostname: util::hostname(),
         addresses: util::local_ips(),
         web_client_running: mount::webclient_running(),
+        web_client_start_type: mount::webclient_start_type(),
         backend: "tauri".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),

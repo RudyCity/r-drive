@@ -123,10 +123,16 @@ export function App() {
               <StatusDot tone="off" /> backend tidak terbaca
             </Tag>
           ) : (
-            <Tag tone={webClientRunning ? 'success' : 'neutral'}>
-              <StatusDot tone={webClientRunning ? 'live' : 'off'} />
-              {webClientRunning ? 'WebDAV aktif' : 'WebDAV belum aktif'}
-            </Tag>
+            <span
+              title={`Layanan WebClient ${
+                webClientRunning ? 'berjalan' : 'berhenti'
+              }, startup ${platform?.webClientStartType ?? 'tidak diketahui'}`}
+            >
+              <Tag tone={webClientRunning ? 'success' : 'neutral'}>
+                <StatusDot tone={webClientRunning ? 'live' : 'off'} />
+                {webClientRunning ? 'WebDAV aktif' : 'WebDAV belum aktif'}
+              </Tag>
+            </span>
           )}
           <ThemeToggle theme={theme} onToggle={() => setTheme(theme === 'graphite' ? 'paper' : 'graphite')} />
         </div>

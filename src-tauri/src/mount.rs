@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::util::run_command;
+use crate::proc::run_command;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,11 +71,66 @@ pub fn webclient_running() -> bool {
     }
 }
 
-pub fn enable_webclient() -> MountResult {
-    if webclient_running() {
-        return MountResult::fail("ALREADY_RUNNING", "Layanan WebClient sudah berjalan.");
+/// Tipe startup layanan: automatic, manual, disabled, atau unknown.
+pub fn webclient_start_type() -> String {
+    let Ok((_, text)) = run_command("sc.exe", &["qc", "WebClient"]) else {
+        return "unknown".to_string();
+    };
+    for line in text.lines() {
+        if !line.to_uppercase().contains("START_TYPE") {
+            continue;
+        }
+        let upper = line.to_uppercase();
+        if upper.contains("AUTO_START") {
+            return "automatic".to_string();
+        }
+        if upper.contains("DEMAND_START") {
+            return "manual".to_string();
+        }
+        if upper.contains("DISABLED") {
+            return "disabled".to_string();
+        }
+        if upper.contains("BOOT_START") || upper.contains("SYSTEM_START") {
+            return "automatic".to_string();
+        }
     }
-    let script = "Start-Process -Verb RunAs -WindowStyle Hidden -Wait -FilePath net.exe -ArgumentList 'start WebClient'";
+    "unknown".to_string()
+}
+
+/// Menyalakan WebClient sekaligus menjadikannya otomatis lewat satu UAC.
+/// Perintah ditulis ke file .cmd sementara agar tidak ada masalah quoting.
+pub fn enable_webclient() -> MountResult {
+    let running = webclient_running();
+    let start_type = webclient_start_type();
+
+    if start_type == "disabled" {
+        return MountResult::fail(
+            "WEBCLIENT_DISABLED",
+            "Layanan WebClient berstatus Disabled, biasanya karena kebijakan kantor. Minta admin mengaktifkannya, aplikasi tidak bisa memaksa.",
+        );
+    }
+    if running && start_type == "automatic" {
+        return MountResult {
+            ok: true,
+            code: "ALREADY_READY".to_string(),
+            message: "Layanan WebClient sudah berjalan dan otomatis saat Windows menyala.".to_string(),
+            drive: None,
+            unc: None,
+        };
+    }
+
+    let script_path = std::env::temp_dir().join("rdrive-enable-webclient.cmd");
+    let script_body = "@echo off\r\nsc.exe config WebClient start= auto\r\nnet.exe start WebClient\r\n";
+    if let Err(error) = std::fs::write(&script_path, script_body) {
+        return MountResult::fail(
+            "WEBCLIENT_FAILED",
+            format!("Tidak bisa menulis skrip sementara: {error}"),
+        );
+    }
+    let display_path = script_path.to_string_lossy().replace('\'', "''");
+    let elevate = format!(
+        "Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath '{display_path}'"
+    );
     let outcome = run_command(
         "powershell.exe",
         &[
@@ -84,18 +139,28 @@ pub fn enable_webclient() -> MountResult {
             "-WindowStyle",
             "Hidden",
             "-Command",
-            script,
+            &elevate,
         ],
     );
+    let _ = std::fs::remove_file(&script_path);
     std::thread::sleep(Duration::from_millis(900));
-    if webclient_running() {
+
+    let running_after = webclient_running();
+    let start_after = webclient_start_type();
+    if running_after && start_after == "automatic" {
         return MountResult {
             ok: true,
             code: "OK".to_string(),
-            message: "Layanan WebClient berjalan. Ulangi pemasangan drive.".to_string(),
+            message: "Layanan WebClient berjalan dan otomatis. Ulangi pemasangan drive.".to_string(),
             drive: None,
             unc: None,
         };
+    }
+    if running_after {
+        return MountResult::fail(
+            "WEBCLIENT_MANUAL",
+            "Layanan berjalan, tetapi startup belum menjadi otomatis. Coba tombol sekali lagi.",
+        );
     }
     let detail = outcome
         .map(|(_, text)| text)
@@ -176,31 +241,42 @@ pub fn unmount(request: UnmountRequest) -> MountResult {
 }
 
 pub fn list() -> Vec<MountRecord> {
-    let mut records = Vec::new();
+    let mut records: Vec<MountRecord> = Vec::new();
     let Ok((_, text)) = run_command("net.exe", &["use"]) else {
         return records;
     };
+    // Dua bentuk baris yang mungkin:
+    //   OK           G:        \\host@port\token
+    //                G:        \\host@port\token          <- koneksi WebDAV tanpa status
     for line in text.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 3 {
-            continue;
+        let mut drive: Option<String> = None;
+        let mut unc: Option<String> = None;
+        for part in parts {
+            let is_drive = part.len() == 2
+                && part.ends_with(':')
+                && part.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false);
+            if drive.is_none() && is_drive {
+                drive = Some(part[..1].to_uppercase());
+                continue;
+            }
+            if drive.is_some() && unc.is_none() && part.starts_with("\\\\") {
+                unc = Some(part.to_string());
+            }
         }
-        if parts[0] != "OK" {
-            continue;
+        if let (Some(drive), Some(unc)) = (drive, unc) {
+            if records.iter().any(|record| record.drive == drive) {
+                continue;
+            }
+            records.push(MountRecord {
+                drive,
+                unc,
+                state: "mounted".to_string(),
+            });
         }
-        let drive = match parts[1].strip_suffix(':') {
-            Some(value) if value.len() == 1 => value.to_uppercase(),
-            _ => continue,
-        };
-        records.push(MountRecord {
-            drive,
-            unc: parts[2].to_string(),
-            state: "mounted".to_string(),
-        });
     }
     records
 }
-
 pub fn open(target: &str) -> Result<(), String> {
     if target.trim().is_empty() {
         return Err("Path kosong.".to_string());
