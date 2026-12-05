@@ -116,20 +116,30 @@ Rust:
 
 ```bash
 cd src-tauri
-cargo check              # butuh linker MSVC
+cargo check              # type-check seluruh backend
 ```
 
-Server WebDAV diuji tanpa Tauri lewat crate `davtest`:
+Kode backend diuji tanpa Tauri lewat dua crate kecil, jadi yang diuji adalah source yang sama
+persis dengan yang dipakai aplikasi:
 
-```bash
-cd src-tauri/davtest
-cargo build
-./target/debug/davtest.exe <folder> 8099 tokentest123          # baca tulis
-./target/debug/davtest.exe <folder> 8098 readonlytok readonly  # hanya baca
+- `src-tauri/davtest/` menjalankan `dav.rs` sebagai server WebDAV.
+- `src-tauri/mounttest/` menjalankan `mount.rs` untuk memasang, mendaftar, dan melepas drive.
+
+Contoh menjalankan uji rantai drive sungguhan (WebClient harus menyala):
+
+```powershell
+# server WebDAV uji
+src-tauri\davtest\target\debug\davtest.exe $env:TEMP\uji 8099 tokentest123
+
+# kode pemetaan milik aplikasi, di terminal lain
+src-tauri\mounttest\target\debug\mounttest.exe G 127.0.0.1 8099 tokentest123
 ```
 
-Lalu jalankan `scripts/test-webdav.ps1 -Port 8099 -Token tokentest123 -Mode protocol`
-(19 cek) dan `-Mode readonly` (4 cek).
+Hasil yang diharapkan: `mount ok=true`, `list jumlah=1`, `drive bisa dibaca=true`,
+`unmount ok=true`, `list sesudah lepas jumlah=0`, lalu `HASIL=PASS`.
+
+Uji tambahan lewat skrip Windows: `scripts/test-mount.ps1` (7 asersi: pasang, buka, baca isi,
+isi berkas, tulis, hapus, lepas) dan `scripts/test-webdav.ps1` (23 asersi protokol + keamanan).
 
 ## Struktur proyek
 

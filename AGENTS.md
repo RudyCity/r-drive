@@ -23,3 +23,22 @@ dan memasang drive Windows lewat `net use`.
 - Backend: perintah Tauri di `src-tauri/src/`, WebDAV di `src-tauri/src/dav.rs`.
 - Verifikasi: `bun run build` untuk frontend, `cargo check` untuk Rust,
   `bun run check:ui` untuk aturan teks dan gaya.
+
+## Instruction Fidelity (default)
+
+Skill `instruction-fidelity` dipakai sebagai default untuk semua task di proyek ini:
+`~/.dsh/skills/instruction-fidelity/SKILL.md`. Muat di awal task; ringkasan kontraknya:
+
+1. Konfirmasi maksud: sebut maksud, scope, dan rencana langkah, lalu tunggu "Lanjut"
+   sebelum menulis file atau menjalankan perubahan.
+2. Zero scope creep: ubah hanya yang diminta; tanpa refactor, reformat, atau tambah
+   dependency di luar permintaan.
+3. Zero silent omission: tanpa TODO, stub, placeholder, atau requirement yang dilewati.
+4. Negative constraint absolut: larangan eksplisit menang atas kemudahan.
+5. Evidence-gated: klaim selesai hanya dengan bukti terminal (exit code 0, output test,
+   atau diff yang diperiksa).
+6. Delegasi lossless: kirim constraint utuh ke subagent dan audit hasil mentahnya.
+
+Verifikasi wajib sebelum lapor selesai: `bun run build`, `cargo check`, `bun run check:ui`.
+Laporan akhir: status DONE/PARTIAL/BLOCKED, tabel bukti, file yang berubah, lalu
+rekomendasi Must-have, Good-to-have, Nice-to-have.
