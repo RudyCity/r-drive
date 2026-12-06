@@ -36,7 +36,7 @@ export function ActivityDock({ entries, onClear }: ActivityDockProps) {
       </header>
       <div className="dock-body" role="log" aria-live="polite" aria-relevant="additions">
         {entries.length === 0 ? (
-          <div className="empty" style={{ border: 0, padding: '18px 12px' }}>
+          <div className="empty dock-empty">
             <span className="empty-title">Belum ada aktivitas</span>
             <span className="empty-hint">
               Permintaan dari PC lain, status share, dan hasil pemasangan drive muncul di sini.

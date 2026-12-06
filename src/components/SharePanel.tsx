@@ -3,6 +3,7 @@ import { DEFAULT_FOLDER, DEFAULT_PORT, formatUptime, isValidPort } from '../lib/
 import type { Bridge, PlatformInfo, ShareSession } from '../lib/types'
 import { Button } from './Button'
 import { Field } from './Field'
+import { CheckIcon, CopyIcon, FolderIcon, PowerIcon } from './icons'
 import { Panel } from './Panel'
 import { Alert, StatusDot, Tag } from './Status'
 import { Switch } from './Switch'
@@ -13,6 +14,17 @@ export interface SharePanelProps {
   session: ShareSession | null
   onSession: (session: ShareSession | null) => void
   nowMs: number
+}
+
+const LAN_KEY = 'rdrive.discoverable'
+const ALLOW_KEY = 'rdrive.allowedIps'
+
+function savedDiscoverable(): boolean {
+  return window.localStorage.getItem(LAN_KEY) !== '0'
+}
+
+function savedAllowedIps(): string {
+  return window.localStorage.getItem(ALLOW_KEY) ?? ''
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -28,6 +40,8 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
   const [folder, setFolder] = useState(DEFAULT_FOLDER)
   const [port, setPort] = useState(String(DEFAULT_PORT))
   const [readOnly, setReadOnly] = useState(false)
+  const [discoverable, setDiscoverable] = useState(savedDiscoverable)
+  const [allowedIps, setAllowedIps] = useState(savedAllowedIps)
   const [busy, setBusy] = useState<'pick' | 'start' | 'stop' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<'unc' | 'token' | null>(null)
@@ -42,6 +56,14 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
     const timer = setTimeout(() => setCopied(null), 1600)
     return () => clearTimeout(timer)
   }, [copied])
+
+  useEffect(() => {
+    window.localStorage.setItem(LAN_KEY, discoverable ? '1' : '0')
+  }, [discoverable])
+
+  useEffect(() => {
+    window.localStorage.setItem(ALLOW_KEY, allowedIps)
+  }, [allowedIps])
 
   useEffect(() => {
     if (!confirmStop) return
@@ -70,7 +92,16 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
     setBusy('start')
     setError(null)
     try {
-      const created = await bridge.startShare({ folder: folder.trim(), port: portNumber, readOnly })
+      const created = await bridge.startShare({
+        folder: folder.trim(),
+        port: portNumber,
+        readOnly,
+        discoverable,
+        allowedIps: allowedIps
+          .split(',')
+          .map((value) => value.trim())
+          .filter((value) => value.length > 0),
+      })
       onSession(created)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Sesi gagal dimulai.')
@@ -101,7 +132,12 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
 
   const footer = session ? (
     <>
-      <Button variant="danger" onClick={() => setConfirmStop(true)} disabled={busy !== null}>
+      <Button
+        variant="danger"
+        icon={<PowerIcon size={14} />}
+        onClick={() => setConfirmStop(true)}
+        disabled={busy !== null}
+      >
         {busy === 'stop' ? 'Menghentikan...' : 'Hentikan sesi'}
       </Button>
       <span className="spacer" />
@@ -124,6 +160,7 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
       <Panel
         title="Bagikan folder"
         meta={session ? `${session.folderName} pada port ${session.port}` : 'belum berjalan'}
+        icon={<FolderIcon size={14} />}
         footer={footer}
       >
         {error ? (
@@ -134,15 +171,20 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
 
         {session ? (
           <>
-            <div>
+            <div className="stack-6">
               <span className="field-label">Alamat untuk PC tujuan</span>
-              <div className="unc-box" style={{ marginTop: 6 }}>
+              <div className="unc-box">
                 <code>{session.unc}</code>
-                <Button size="sm" variant="quiet" onClick={() => void copy('unc', session.unc)}>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  icon={copied === 'unc' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                  onClick={() => void copy('unc', session.unc)}
+                >
                   {copied === 'unc' ? 'Tersalin' : 'Salin'}
                 </Button>
               </div>
-              <p className="field-hint" style={{ marginTop: 6 }}>
+              <p className="field-hint hint-block">
                 Di PC tujuan, buka panel Pasang lalu tempel alamat ini, atau ketik host dan tokennya manual.
               </p>
             </div>
@@ -157,7 +199,12 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
                     readOnly
                     onFocus={(event) => event.currentTarget.select()}
                   />
-                  <Button size="md" variant="quiet" onClick={() => void copy('token', session.token)}>
+                  <Button
+                    size="md"
+                    variant="quiet"
+                    icon={copied === 'token' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                    onClick={() => void copy('token', session.token)}
+                  >
                     {copied === 'token' ? 'Tersalin' : 'Salin'}
                   </Button>
                 </div>
@@ -181,6 +228,33 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
                 <span className="stat-value">{formatUptime(session.startedAtMs, nowMs)}</span>
               </div>
             </div>
+
+            <div className="section">
+              <span className="section-label">Kode pairing untuk PC tujuan</span>
+              <div className="pair-code">
+                <code>{session.pairingCode}</code>
+                <span className="field-hint">
+                  {session.discoverable
+                    ? 'Share ini disiarkan di LAN. Pilih dari daftar di PC tujuan, lalu ketik kode ini.'
+                    : 'Share ini tidak disiarkan. Isi alamat manual di PC tujuan, lalu ketik kode ini.'}
+                </span>
+              </div>
+              <div className="row-wrap">
+                <Tag tone="neutral">
+                  {session.allowedIps.length > 0
+                    ? `batas ${session.allowedIps.length} IP`
+                    : 'semua IP LAN'}
+                </Tag>
+                <Tag tone={session.discoverable ? 'success' : 'neutral'}>
+                  {session.discoverable ? 'siaran LAN aktif' : 'siaran LAN mati'}
+                </Tag>
+              </div>
+            </div>
+
+            <Alert tone="warning" title="Lalu lintas tidak terenkripsi">
+              WebDAV berjalan tanpa TLS. Siapa pun yang bisa menyadap jaringan ini dapat membaca token
+              dan isi file. Pakai hanya di LAN yang Anda percaya.
+            </Alert>
           </>
         ) : (
           <>
@@ -194,7 +268,7 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
                 <div className="path-display" data-empty={folder.trim().length === 0}>
                   <span>{folder.trim().length > 0 ? folder : 'Belum dipilih'}</span>
                 </div>
-                <Button onClick={pickFolder} disabled={busy !== null}>
+                <Button icon={<FolderIcon size={14} />} onClick={pickFolder} disabled={busy !== null}>
                   {busy === 'pick' ? 'Membuka...' : 'Pilih folder'}
                 </Button>
               </div>
@@ -228,6 +302,28 @@ export function SharePanel({ bridge, platform, session, onSession, nowMs }: Shar
               onChange={setReadOnly}
               disabled={busy !== null}
             />
+
+            <Switch
+              label="Umumkan share ke LAN"
+              description="Kalau dimatikan, PC tujuan harus memakai alamat manual dan kode pairing. Tidak ada beacon yang disiarkan."
+              checked={discoverable}
+              onChange={setDiscoverable}
+              disabled={busy !== null}
+            />
+
+            <Field
+              label="Batasi ke IP (opsional)"
+              htmlFor="share-allow"
+              hint="Pisahkan dengan koma. Kosong berarti semua PC di LAN boleh mencoba, tetap dengan kode pairing."
+            >
+              <input
+                id="share-allow"
+                className="input input--data"
+                value={allowedIps}
+                placeholder="192.168.1.24, 192.168.1.31"
+                onChange={(event) => setAllowedIps(event.target.value)}
+              />
+            </Field>
 
             <Alert tone="warning" title="Sebelum mulai">
               Izinkan port ini di Windows Firewall untuk jaringan privat, atau PC tujuan tidak akan bisa

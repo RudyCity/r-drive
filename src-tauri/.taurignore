@@ -1,0 +1,4 @@
+# Artefak build crate uji tidak perlu memicu rebuild aplikasi Tauri.
+davtest/target/
+mounttest/target/
+target/

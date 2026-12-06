@@ -97,8 +97,30 @@ pub fn webclient_start_type() -> String {
     "unknown".to_string()
 }
 
+/// Menjalankan skrip .cmd sementara dengan satu izin UAC.
+fn run_elevated_script(name: &str, body: &str) -> Result<(bool, String), String> {
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, body)
+        .map_err(|error| format!("Tidak bisa menulis skrip sementara: {error}"))?;
+    let display = path.to_string_lossy().replace('\'', "''");
+    let elevate =
+        format!("Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath '{display}'");
+    let result = run_command(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &elevate,
+        ],
+    );
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
 /// Menyalakan WebClient sekaligus menjadikannya otomatis lewat satu UAC.
-/// Perintah ditulis ke file .cmd sementara agar tidak ada masalah quoting.
 pub fn enable_webclient() -> MountResult {
     let running = webclient_running();
     let start_type = webclient_start_type();
@@ -119,30 +141,10 @@ pub fn enable_webclient() -> MountResult {
         };
     }
 
-    let script_path = std::env::temp_dir().join("rdrive-enable-webclient.cmd");
-    let script_body = "@echo off\r\nsc.exe config WebClient start= auto\r\nnet.exe start WebClient\r\n";
-    if let Err(error) = std::fs::write(&script_path, script_body) {
-        return MountResult::fail(
-            "WEBCLIENT_FAILED",
-            format!("Tidak bisa menulis skrip sementara: {error}"),
-        );
-    }
-    let display_path = script_path.to_string_lossy().replace('\'', "''");
-    let elevate = format!(
-        "Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath '{display_path}'"
+    let outcome = run_elevated_script(
+        "rdrive-enable-webclient.cmd",
+        "@echo off\r\nsc.exe config WebClient start= auto\r\nnet.exe start WebClient\r\n",
     );
-    let outcome = run_command(
-        "powershell.exe",
-        &[
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &elevate,
-        ],
-    );
-    let _ = std::fs::remove_file(&script_path);
     std::thread::sleep(Duration::from_millis(900));
 
     let running_after = webclient_running();
@@ -169,6 +171,84 @@ pub fn enable_webclient() -> MountResult {
         "WEBCLIENT_FAILED",
         format!("Layanan belum berjalan. Izin admin mungkin ditolak. {detail}"),
     )
+}
+
+/// Mengendalikan layanan yang sudah berjalan: stop atau restart, satu UAC.
+pub fn control_webclient(action: &str) -> MountResult {
+    let action = action.trim().to_lowercase();
+    if action == "start" {
+        return enable_webclient();
+    }
+    if action != "stop" && action != "restart" {
+        return MountResult::fail("BAD_ACTION", "Aksi layanan harus start, stop, atau restart.");
+    }
+    let running = webclient_running();
+    if action == "stop" && !running {
+        return MountResult {
+            ok: true,
+            code: "ALREADY_STOPPED".to_string(),
+            message: "Layanan WebClient memang sudah berhenti.".to_string(),
+            drive: None,
+            unc: None,
+        };
+    }
+    if webclient_start_type() == "disabled" {
+        return MountResult::fail(
+            "WEBCLIENT_DISABLED",
+            "Layanan WebClient Disabled oleh kebijakan, aksi ini tidak bisa dijalankan.",
+        );
+    }
+
+    let body = if action == "stop" {
+        "@echo off\r\nnet.exe stop WebClient\r\n"
+    } else {
+        "@echo off\r\nnet.exe stop WebClient\r\nnet.exe start WebClient\r\n"
+    };
+    let outcome = run_elevated_script("rdrive-control-webclient.cmd", body);
+    std::thread::sleep(Duration::from_millis(1200));
+    let running_after = webclient_running();
+
+    match outcome {
+        Ok((true, _)) => {
+            if action == "stop" {
+                if running_after {
+                    MountResult::fail(
+                        "WEBCLIENT_STOP_FAILED",
+                        "Layanan masih berjalan. Kemungkinan ada proses yang memakainya, coba lagi.",
+                    )
+                } else {
+                    MountResult {
+                        ok: true,
+                        code: "OK".to_string(),
+                        message:
+                            "Layanan WebClient dihentikan. Drive yang terpasang di PC ini sudah terputus."
+                                .to_string(),
+                        drive: None,
+                        unc: None,
+                    }
+                }
+            } else if running_after {
+                MountResult {
+                    ok: true,
+                    code: "OK".to_string(),
+                    message: "Layanan WebClient berjalan kembali.".to_string(),
+                    drive: None,
+                    unc: None,
+                }
+            } else {
+                MountResult::fail("WEBCLIENT_FAILED", "Layanan belum berjalan setelah dimulai ulang.")
+            }
+        }
+        Ok((false, text)) => MountResult::fail(
+            "WEBCLIENT_FAILED",
+            if text.is_empty() {
+                "Izin admin ditolak atau layanan menolak perintah.".to_string()
+            } else {
+                text
+            },
+        ),
+        Err(error) => MountResult::fail("WEBCLIENT_FAILED", error),
+    }
 }
 
 pub fn mount(request: MountRequest) -> MountResult {

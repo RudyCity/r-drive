@@ -1,6 +1,6 @@
 /**
- * Token r-drive. Namespace --rd-*, diturunkan dari doktrin r-ui
- * (4pt rhythm, radius scale, clamp type, double-ring focus, crisp elevation).
+ * Token r-drive. Namespace --rd-*, mengikuti doktrin r-ui:
+ * ritme 4pt, skala radius, kontrol 28/34/40, dual-ring fokus, elevasi tipis.
  * Arah dan alasan tiap pilihan ada di DESIGN.md.
  */
 
@@ -15,40 +15,57 @@
   --rd-space-8: 32px;
   --rd-space-10: 40px;
 
-  /* Radius */
+  /* Radius: utilitas desktop, sudut tegas tapi tidak kotak */
   --rd-radius-xs: 4px;
   --rd-radius-sm: 6px;
   --rd-radius-md: 8px;
   --rd-radius-lg: 10px;
   --rd-radius-full: 999px;
 
-  /* Type scale: dense utility, tanpa hero */
-  --rd-font-name: 22px;
-  --rd-font-title: 15px;
+  /* Skala tipe: rapat dan berlapis, tanpa hero */
+  --rd-font-name: 20px;
+  --rd-font-title: 14px;
+  --rd-font-metric: 18px;
   --rd-font-body: 14px;
   --rd-font-ui: 13px;
   --rd-font-small: 12px;
   --rd-font-micro: 11px;
+  --rd-font-caps: 10px;
   --rd-tracking-title: -0.01em;
-  --rd-tracking-tag: 0.06em;
-  --rd-leading-tight: 1.2;
+  --rd-tracking-caps: 0.07em;
+  --rd-leading-tight: 1.15;
+  --rd-leading-ui: 1.4;
   --rd-leading-body: 1.55;
 
   --rd-font-ui-stack: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --rd-font-data-stack: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
 
-  /* Control height */
+  /* Disiplin 3 bobot (r-ui v3.6): regular, medium, bold. Tidak ada bobot lain. */
+  --rd-weight-regular: 400;
+  --rd-weight-medium: 600;
+  --rd-weight-bold: 700;
+
+  /* Tinggi kontrol: satu tangga untuk input, select, dan tombol */
+  --rd-control-xs: 24px;
+  --rd-control-sm: 28px;
   --rd-control-md: 34px;
   --rd-control-lg: 40px;
   --rd-control-touch: 44px;
 
-  /* Durasi dan easing: MOTION 1 */
-  --rd-duration-fast: 120ms;
-  --rd-duration-normal: 180ms;
+  /* Elevasi: hanya header dan dialog */
+  --rd-shadow-header: 0 1px 0 var(--rd-border-subtle);
+  --rd-ring-inset: inset 0 1px 0 var(--rd-border-subtle);
+
+  /* Durasi dan easing: MOTION 2, spring pendek sesuai r-ui 180-280ms */
+  --rd-duration-fast: 180ms;
+  --rd-duration-normal: 240ms;
+  --rd-duration-slow: 280ms;
   --rd-ease: cubic-bezier(0.2, 0.9, 0.2, 1);
+  --rd-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Layering */
   --rd-z-sticky: 10;
+  --rd-z-dropdown: 40;
   --rd-z-dialog: 50;
   --rd-z-toast: 60;
 }

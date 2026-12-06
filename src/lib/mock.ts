@@ -47,7 +47,6 @@ export function createDemoBridge(): Bridge {
       folderName: 'rudy',
       readOnly: false,
       lastSeenMs: Date.now(),
-      unc: buildUnc('192.168.1.24', 8020, 'demotoken1'),
     },
     {
       id: 'demo-studio',
@@ -58,9 +57,19 @@ export function createDemoBridge(): Bridge {
       folderName: 'arsip',
       readOnly: true,
       lastSeenMs: Date.now(),
-      unc: buildUnc('192.168.1.31', 8020, 'demotoken2'),
+    },
+    {
+      id: 'demo-arsip',
+      name: 'PC-ARSIP',
+      host: '192.168.1.44',
+      port: 8020,
+      folderName: 'arsip-lama',
+      readOnly: true,
+      lastSeenMs: Date.now(),
     },
   ]
+
+  const DEMO_PAIRING_CODE = '135790'
 
   const push = (kind: string, message: string, level: ActivityEvent['level'], detail?: string) => {
     activity.emit({ atMs: Date.now(), kind, message, level, ...(detail ? { detail } : {}) })
@@ -73,11 +82,24 @@ export function createDemoBridge(): Bridge {
   return {
     mode: 'demo',
     async platform() {
+      // Mode demo bisa dipaksa lewat URL untuk menguji tiap status layanan.
+      const forced = new URLSearchParams(window.location.search).get('webclient')
+      let webClientRunning = false
+      let webClientStartType: 'automatic' | 'manual' | 'disabled' = 'manual'
+      if (forced === 'disabled') {
+        webClientStartType = 'disabled'
+      } else if (forced === 'running-manual') {
+        webClientRunning = true
+        webClientStartType = 'manual'
+      } else if (forced === 'automatic') {
+        webClientRunning = true
+        webClientStartType = 'automatic'
+      }
       return {
         hostname: 'PC-DEMO',
         addresses: ['192.168.1.10'],
-        webClientRunning: false,
-        webClientStartType: 'manual',
+        webClientRunning,
+        webClientStartType,
         backend: 'demo',
         version: '0.1.0',
         os: 'Mode demo browser',
@@ -97,8 +119,11 @@ export function createDemoBridge(): Bridge {
         folderName,
         port: config.port,
         token,
+        pairingCode: '135790',
         unc: buildUnc('192.168.1.10', config.port, token),
         readOnly: config.readOnly,
+        discoverable: config.discoverable,
+        allowedIps: config.allowedIps,
         requests: 0,
         startedAtMs: Date.now(),
         urls: [`http://192.168.1.10:${config.port}/${token}`],
@@ -118,6 +143,16 @@ export function createDemoBridge(): Bridge {
     },
     async listPeers() {
       return currentPeers()
+    },
+    async pairPeer(host: string, port: number, code: string) {
+      await wait(250)
+      if (code !== DEMO_PAIRING_CODE) {
+        push('PAIR', `Mode demo: kode pairing salah untuk ${host}:${port}.`, 'warn')
+        throw new Error('Kode pairing salah. Periksa kode di PC sumber.')
+      }
+      const token = `demo${Math.random().toString(36).slice(2, 8)}`
+      push('PAIR', `Mode demo: pairing ke ${host}:${port} berhasil.`, 'ok')
+      return token
     },
     async mountDrive(request: MountRequest): Promise<MountResult> {
       if (mounts.some((record) => record.drive === request.drive)) {
@@ -148,6 +183,10 @@ export function createDemoBridge(): Bridge {
     async enableWebClient(): Promise<MountResult> {
       push('DEMO', 'Mode demo: layanan WebClient tidak diubah.', 'warn')
       return { ok: false, code: 'DEMO', message: 'Mode demo: layanan tidak bisa diubah dari browser.' }
+    },
+    async controlWebClient(): Promise<MountResult> {
+      push('DEMO', 'Mode demo: layanan WebClient tidak dikendalikan.', 'warn')
+      return { ok: false, code: 'DEMO', message: 'Mode demo: aksi layanan tidak tersedia di browser.' }
     },
     async openPath() {
       push('DEMO', 'Mode demo: membuka path hanya tersedia di aplikasi.', 'warn')

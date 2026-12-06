@@ -25,6 +25,9 @@ async fn main() {
         .map(|value| value == "readonly")
         .unwrap_or(false);
 
+    let root = tokio::fs::canonicalize(&root)
+        .await
+        .unwrap_or(root);
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(value) => value,
         Err(error) => {
@@ -45,6 +48,8 @@ async fn main() {
         token.clone(),
         read_only,
         requests.clone(),
+        "000000".to_string(),
+        Vec::new(),
     );
 
     println!("READY http://127.0.0.1:{port}/{token}");

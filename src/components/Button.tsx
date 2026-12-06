@@ -6,6 +6,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant
   size?: 'md' | 'sm'
   block?: boolean
+  icon?: ReactNode
   children?: ReactNode
 }
 
@@ -13,6 +14,7 @@ export function Button({
   variant = 'default',
   size = 'md',
   block = false,
+  icon,
   className,
   type = 'button',
   children,
@@ -26,6 +28,7 @@ export function Button({
   if (className) classes.push(className)
   return (
     <button type={type} className={classes.join(' ')} {...rest}>
+      {icon ? <span className="btn-icon">{icon}</span> : null}
       {children}
     </button>
   )

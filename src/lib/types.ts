@@ -17,8 +17,11 @@ export interface ShareSession {
   folderName: string
   port: number
   token: string
+  pairingCode: string
   unc: string
   readOnly: boolean
+  discoverable: boolean
+  allowedIps: string[]
   requests: number
   startedAtMs: number
   urls: string[]
@@ -28,6 +31,8 @@ export interface StartShareConfig {
   folder: string
   port: number
   readOnly: boolean
+  discoverable: boolean
+  allowedIps: string[]
 }
 
 export interface Peer {
@@ -35,11 +40,11 @@ export interface Peer {
   name: string
   host: string
   port: number
-  token: string
   folderName: string
   readOnly: boolean
   lastSeenMs: number
-  unc: string
+  /** Hanya ada di mode demo. Peer sungguhan selalu butuh kode pairing. */
+  token?: string
 }
 
 export interface PlatformInfo {
@@ -84,10 +89,12 @@ export interface Bridge {
   stopShare(): Promise<void>
   shareStatus(): Promise<ShareSession | null>
   listPeers(): Promise<Peer[]>
+  pairPeer(host: string, port: number, code: string): Promise<string>
   mountDrive(request: MountRequest): Promise<MountResult>
   unmountDrive(drive: string): Promise<MountResult>
   listMounts(): Promise<MountRecord[]>
   enableWebClient(): Promise<MountResult>
+  controlWebClient(action: 'start' | 'stop' | 'restart'): Promise<MountResult>
   openPath(path: string): Promise<void>
   onActivity(listener: (event: ActivityEvent) => void): () => void
   onPeers(listener: (peers: Peer[]) => void): () => void

@@ -36,6 +36,13 @@ fn main() {
         println!("enable_webclient dilewati: layanan belum siap otomatis");
     }
 
+    // Validasi aksi salah tidak memicu UAC.
+    let bad_action = mount::control_webclient("bogus");
+    println!(
+        "control_webclient(bogus) ok={} code={}",
+        bad_action.ok, bad_action.code
+    );
+
     let mounted = mount::mount(MountRequest {
         drive: drive.clone(),
         host,
@@ -69,7 +76,13 @@ fn main() {
     let after = mount::list();
     println!("list sesudah lepas jumlah={}", after.len());
 
-    let success = mounted.ok && !records.is_empty() && readable && unmounted.ok && after.is_empty();
+    let success = mounted.ok
+        && !records.is_empty()
+        && readable
+        && unmounted.ok
+        && after.is_empty()
+        && !bad_action.ok
+        && bad_action.code == "BAD_ACTION";
     println!("HASIL={}", if success { "PASS" } else { "FAIL" });
     std::process::exit(if success { 0 } else { 1 });
 }

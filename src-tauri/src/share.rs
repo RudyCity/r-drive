@@ -1,11 +1,11 @@
 //! Satu sesi bagikan: bind port, jalankan server WebDAV, kirim beacon LAN.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use rand::Rng;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 use tauri::Emitter;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
@@ -19,6 +19,14 @@ pub struct ShareConfig {
     pub folder: String,
     pub port: u16,
     pub read_only: bool,
+    #[serde(default = "default_true")]
+    pub discoverable: bool,
+    #[serde(default)]
+    pub allowed_ips: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Clone, Serialize)]
@@ -28,8 +36,11 @@ pub struct ShareSession {
     pub folder_name: String,
     pub port: u16,
     pub token: String,
+    pub pairing_code: String,
     pub unc: String,
     pub read_only: bool,
+    pub discoverable: bool,
+    pub allowed_ips: Vec<String>,
     pub requests: u64,
     pub started_at_ms: u64,
     pub urls: Vec<String>,
@@ -40,13 +51,16 @@ pub struct Running {
     folder_name: String,
     port: u16,
     token: String,
+    pairing_code: String,
     unc: String,
     read_only: bool,
+    discoverable: bool,
+    allowed_ips: Vec<String>,
     started_at_ms: u64,
     requests: Arc<AtomicU64>,
     urls: Vec<String>,
     server: dav::DavServer,
-    beacon: tauri::async_runtime::JoinHandle<()>,
+    beacon: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
 impl Running {
@@ -56,8 +70,11 @@ impl Running {
             folder_name: self.folder_name.clone(),
             port: self.port,
             token: self.token.clone(),
+            pairing_code: self.pairing_code.clone(),
             unc: self.unc.clone(),
             read_only: self.read_only,
+            discoverable: self.discoverable,
+            allowed_ips: self.allowed_ips.clone(),
             requests: self.requests.load(Ordering::Relaxed),
             started_at_ms: self.started_at_ms,
             urls: self.urls.clone(),
@@ -81,7 +98,16 @@ pub async fn start(
     state: &ShareState,
     config: ShareConfig,
 ) -> Result<ShareSession, String> {
-    let folder = Path::new(config.folder.trim());
+    let folder_display = config.folder.trim().to_string();
+    let folder = match tokio::fs::canonicalize(&folder_display).await {
+        Ok(value) => value,
+        Err(_) => {
+            return Err(format!(
+                "Folder {} tidak bisa dibuka. Periksa path dan izin akses.",
+                config.folder
+            ));
+        }
+    };
     if !folder.is_dir() {
         return Err(format!(
             "Folder {} tidak bisa dibuka. Periksa path dan izin akses.",
@@ -102,6 +128,13 @@ pub async fn start(
         .map_err(|error| format!("Port {} tidak bisa dipakai: {error}", config.port))?;
 
     let token = random_token(10);
+    let pairing_code = random_pin();
+    let allowed_ips: Vec<IpAddr> = config
+        .allowed_ips
+        .iter()
+        .filter_map(|value| value.trim().parse::<IpAddr>().ok())
+        .collect();
+    let allowed_ips_text: Vec<String> = allowed_ips.iter().map(|ip| ip.to_string()).collect();
     let addresses = local_ips();
     let first_address = addresses
         .first()
@@ -128,26 +161,34 @@ pub async fn start(
     let server = dav::spawn(
         sink,
         listener,
-        folder.to_path_buf(),
+        folder.clone(),
         token.clone(),
         config.read_only,
         requests.clone(),
+        pairing_code.clone(),
+        allowed_ips,
     );
-    let beacon = discovery::spawn_beacon(
-        hostname(),
-        config.port,
-        token.clone(),
-        folder_name.clone(),
-        config.read_only,
-    );
+    let beacon = if config.discoverable {
+        Some(discovery::spawn_beacon(
+            hostname(),
+            config.port,
+            folder_name.clone(),
+            config.read_only,
+        ))
+    } else {
+        None
+    };
 
     let session = ShareSession {
-        folder: folder.to_string_lossy().to_string(),
+        folder: folder_display,
         folder_name: folder_name.clone(),
         port: config.port,
         token,
+        pairing_code,
         unc: unc.clone(),
         read_only: config.read_only,
+        discoverable: config.discoverable,
+        allowed_ips: allowed_ips_text,
         requests: 0,
         started_at_ms,
         urls,
@@ -176,8 +217,11 @@ pub async fn start(
         folder_name,
         port: config.port,
         token: session.token.clone(),
+        pairing_code: session.pairing_code.clone(),
         unc,
         read_only: config.read_only,
+        discoverable: config.discoverable,
+        allowed_ips: session.allowed_ips.clone(),
         started_at_ms,
         requests,
         urls: session.urls.clone(),
@@ -196,7 +240,9 @@ pub async fn stop(app: &tauri::AppHandle, state: &ShareState) -> Result<(), Stri
     if let Some(stop) = running.server.stop.take() {
         let _ = stop.send(());
     }
-    running.beacon.abort();
+    if let Some(beacon) = running.beacon.take() {
+        beacon.abort();
+    }
     running.server.task.abort();
     activity(app, "SHARE", "Sesi bagikan dihentikan.", "info", None);
     let _: Result<(), _> = app.emit("rdrive://share", Option::<ShareSession>::None);
@@ -228,4 +274,11 @@ fn random_token(length: usize) -> String {
         out.push(ALPHABET[index] as char);
     }
     out
+}
+
+/// Kode pairing 6 digit: cukup untuk diketik ulang, dan selalu berpasangan
+/// dengan pembatasan percobaan di server.
+fn random_pin() -> String {
+    let mut rng = rand::thread_rng();
+    format!("{:06}", rng.gen_range(0..1_000_000u32))
 }

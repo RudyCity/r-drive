@@ -5,14 +5,16 @@
 //! Token acak menjadi segmen path pertama, sehingga UNC `\\host@port\token`
 //! hanya membuka folder ini.
 
+use std::collections::HashMap;
 use std::io::SeekFrom;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::body::{to_bytes, Body};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use axum::Router;
@@ -24,9 +26,16 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 const MAX_COPY_DEPTH: usize = 64;
+const FAIL_LIMIT: u32 = 10;
+const FAIL_WINDOW: Duration = Duration::from_secs(60);
 
 /// Penerima log aktivitas; Tauri memberi closure yang memancarkan event.
 pub type ActivitySink = Arc<dyn Fn(&str, String, &str) + Send + Sync>;
+
+struct Attempts {
+    count: u32,
+    since: Instant,
+}
 
 pub struct DavCtx {
     root: PathBuf,
@@ -34,6 +43,10 @@ pub struct DavCtx {
     read_only: bool,
     requests: Arc<AtomicU64>,
     log: ActivitySink,
+    pairing_code: String,
+    allowed_ips: Vec<IpAddr>,
+    token_fails: Mutex<HashMap<IpAddr, Attempts>>,
+    pair_fails: Mutex<HashMap<IpAddr, Attempts>>,
 }
 
 pub struct DavServer {
@@ -41,6 +54,7 @@ pub struct DavServer {
     pub task: tokio::task::JoinHandle<()>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn(
     log: ActivitySink,
     listener: TcpListener,
@@ -48,6 +62,8 @@ pub fn spawn(
     token: String,
     read_only: bool,
     requests: Arc<AtomicU64>,
+    pairing_code: String,
+    allowed_ips: Vec<IpAddr>,
 ) -> DavServer {
     let ctx = Arc::new(DavCtx {
         root,
@@ -55,6 +71,10 @@ pub fn spawn(
         read_only,
         requests,
         log: log.clone(),
+        pairing_code,
+        allowed_ips,
+        token_fails: Mutex::new(HashMap::new()),
+        pair_fails: Mutex::new(HashMap::new()),
     });
     let router = Router::new().fallback(handle).with_state(ctx);
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
@@ -62,9 +82,12 @@ pub fn spawn(
         let _ = stop_rx.await;
     };
     let task = tokio::spawn(async move {
-        if let Err(error) = axum::serve(listener, router)
-            .with_graceful_shutdown(shutdown)
-            .await
+        if let Err(error) = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown)
+        .await
         {
             log("ERROR", format!("Server berhenti: {error}"), "error");
         }
@@ -75,14 +98,74 @@ pub fn spawn(
     }
 }
 
-async fn handle(State(ctx): State<Arc<DavCtx>>, request: Request) -> Response {
+fn attempts_exceeded(fails: &Mutex<HashMap<IpAddr, Attempts>>, ip: IpAddr) -> bool {
+    let guard = fails.lock().unwrap_or_else(|poison| poison.into_inner());
+    match guard.get(&ip) {
+        Some(entry) if entry.since.elapsed() < FAIL_WINDOW => entry.count >= FAIL_LIMIT,
+        _ => false,
+    }
+}
+
+fn record_failure(fails: &Mutex<HashMap<IpAddr, Attempts>>, ip: IpAddr) {
+    let mut guard = fails.lock().unwrap_or_else(|poison| poison.into_inner());
+    let entry = guard.entry(ip).or_insert_with(|| Attempts {
+        count: 0,
+        since: Instant::now(),
+    });
+    if entry.since.elapsed() >= FAIL_WINDOW {
+        entry.count = 0;
+        entry.since = Instant::now();
+    }
+    entry.count = entry.count.saturating_add(1);
+}
+
+fn constant_eq(left: &str, right: &str) -> bool {
+    let a = left.as_bytes();
+    let b = right.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for index in 0..a.len() {
+        diff |= a[index] ^ b[index];
+    }
+    diff == 0
+}
+
+async fn handle(
+    State(ctx): State<Arc<DavCtx>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
+    let ip = peer.ip();
+    if !ctx.allowed_ips.is_empty() && !ctx.allowed_ips.contains(&ip) {
+        return plain(StatusCode::FORBIDDEN, "Alamat ini tidak diizinkan.");
+    }
+
     let method = request.method().clone();
     let headers = request.headers().clone();
     let raw_path = request.uri().path().to_string();
 
+    if raw_path == "/pair" || raw_path == "/pair/" {
+        return pairing(&ctx, ip, method, request).await;
+    }
+
     let relative = match strip_token(&raw_path, &ctx.token) {
         Some(value) => value,
-        None => return plain(StatusCode::NOT_FOUND, "Alamat tidak dikenali."),
+        None => {
+            if method != Method::OPTIONS && raw_path != "/" {
+                record_failure(&ctx.token_fails, ip);
+                if attempts_exceeded(&ctx.token_fails, ip) {
+                    (ctx.log)(
+                        "ERROR",
+                        format!("Terlalu banyak token salah dari {ip}. Permintaan ditahan."),
+                        "warn",
+                    );
+                    return plain(StatusCode::TOO_MANY_REQUESTS, "Terlalu banyak percobaan. Tunggu satu menit.");
+                }
+            }
+            return plain(StatusCode::NOT_FOUND, "Alamat tidak dikenali.");
+        }
     };
     let target = match resolve(&ctx.root, &relative) {
         Some(value) => value,
@@ -98,7 +181,7 @@ async fn handle(State(ctx): State<Arc<DavCtx>>, request: Request) -> Response {
     } else {
         format!("/{relative}")
     };
-    (ctx.log)(method.as_str(), shown, "info");
+    (ctx.log)(method.as_str(), format!("{shown} dari {ip}"), "info");
 
     match method.as_str() {
         "OPTIONS" => options_response(),
@@ -114,6 +197,56 @@ async fn handle(State(ctx): State<Arc<DavCtx>>, request: Request) -> Response {
         "UNLOCK" => empty(StatusCode::NO_CONTENT),
         _ => method_not_allowed(),
     }
+}
+
+/// Endpoint pairing: satu-satunya jalur tanpa token. Kode 6 digit membatasi
+/// siapa yang boleh menukar token, dan percobaan gagal dibatasi per alamat.
+async fn pairing(ctx: &Arc<DavCtx>, ip: IpAddr, method: Method, request: Request) -> Response {
+    if method != Method::POST {
+        return plain(StatusCode::METHOD_NOT_ALLOWED, "Hanya POST yang dilayani di /pair.");
+    }
+
+    let body = match to_bytes(request.into_body(), 1024).await {
+        Ok(value) => value,
+        Err(_) => return plain(StatusCode::BAD_REQUEST, "Permintaan terlalu besar."),
+    };
+    let parsed: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => return plain(StatusCode::BAD_REQUEST, "Body bukan JSON."),
+    };
+    let code = parsed
+        .get("code")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+
+    if constant_eq(code, &ctx.pairing_code) {
+        (ctx.log)("PAIR", format!("Kode pairing benar dari {ip}."), "ok");
+        return json_response(
+            StatusCode::OK,
+            serde_json::json!({ "token": ctx.token }).to_string(),
+        );
+    }
+
+    record_failure(&ctx.pair_fails, ip);
+    (ctx.log)(
+        "ERROR",
+        format!("Kode pairing salah dari {ip}."),
+        "warn",
+    );
+
+    if attempts_exceeded(&ctx.pair_fails, ip) {
+        (ctx.log)(
+            "ERROR",
+            format!("Pairing ditahan untuk {ip} karena terlalu banyak percobaan."),
+            "warn",
+        );
+        return plain(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Terlalu banyak percobaan. Tunggu satu menit.",
+        );
+    }
+
+    plain(StatusCode::FORBIDDEN, "Kode pairing salah.")
 }
 
 fn raw_path_method(method: &Method) -> String {
@@ -172,7 +305,24 @@ fn resolve(root: &Path, relative: &str) -> Option<PathBuf> {
         }
         path.push(segment);
     }
-    Some(path)
+
+    if path == root {
+        return Some(path);
+    }
+
+    let canonical = match std::fs::canonicalize(&path) {
+        Ok(value) => value,
+        Err(_) => {
+            let parent = std::fs::canonicalize(path.parent()?).ok()?;
+            parent.join(path.file_name()?)
+        }
+    };
+
+    if canonical.starts_with(root) {
+        Some(canonical)
+    } else {
+        None
+    }
 }
 
 async fn propfind(ctx: &DavCtx, headers: &HeaderMap, target: &Path, relative: &str) -> Response {
@@ -726,6 +876,15 @@ fn xml_response(status: StatusCode, body: String) -> Response {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
+        .body(Body::from(body))
+        .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Gagal menyusun respons."))
+}
+
+fn json_response(status: StatusCode, body: String) -> Response {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from(body))
         .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Gagal menyusun respons."))
 }

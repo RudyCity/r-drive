@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ActivityDock } from './components/ActivityDock'
 import { DriveTab } from './components/DriveTab'
 import { MountPanel } from './components/MountPanel'
 import { SharePanel } from './components/SharePanel'
 import { StatusDot, Tag } from './components/Status'
 import { ThemeToggle } from './components/ThemeToggle'
-import { createBridge } from './lib/api'
+import { WindowControls } from './components/WindowControls'
+import { HAS_TAURI, createBridge } from './lib/api'
 import type { ActivityEntry, ActivityEvent, Peer, PlatformInfo, ShareSession } from './lib/types'
 
 type Theme = 'graphite' | 'paper'
 
 const THEME_KEY = 'rdrive.theme'
 const MAX_ACTIVITY = 200
+
+function isInteractive(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('button, a, input, select, textarea, [data-no-drag]') !== null
+  )
+}
 
 function initialTheme(): Theme {
   const saved = window.localStorage.getItem(THEME_KEY)
@@ -29,6 +39,34 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const nextId = useRef(1)
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null)
+
+  const onTitlebarPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!HAS_TAURI || event.button !== 0 || isInteractive(event.target)) return
+    dragOrigin.current = { x: event.clientX, y: event.clientY }
+  }
+
+  const onTitlebarPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!HAS_TAURI || !dragOrigin.current) return
+    if ((event.buttons & 1) !== 1) {
+      dragOrigin.current = null
+      return
+    }
+    const dx = event.clientX - dragOrigin.current.x
+    const dy = event.clientY - dragOrigin.current.y
+    if (Math.hypot(dx, dy) < 5) return
+    dragOrigin.current = null
+    void getCurrentWindow().startDragging().catch(() => undefined)
+  }
+
+  const onTitlebarPointerUp = () => {
+    dragOrigin.current = null
+  }
+
+  const onTitlebarDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!HAS_TAURI || isInteractive(event.target)) return
+    void getCurrentWindow().toggleMaximize().catch(() => undefined)
+  }
 
   const pushActivity = useCallback((event: ActivityEvent) => {
     setActivities((current) => {
@@ -38,18 +76,18 @@ export function App() {
     })
   }, [])
 
-  const refreshPlatform = useCallback(() => {
-    bridge
-      .platform()
-      .then((info) => {
-        setPlatform(info)
-        setPlatformError(false)
-      })
-      .catch(() => setPlatformError(true))
+  const refreshPlatform = useCallback(async () => {
+    try {
+      const info = await bridge.platform()
+      setPlatform(info)
+      setPlatformError(false)
+    } catch {
+      setPlatformError(true)
+    }
   }, [bridge])
 
   useEffect(() => {
-    refreshPlatform()
+    void refreshPlatform()
   }, [refreshPlatform])
 
   useEffect(() => {
@@ -99,7 +137,14 @@ export function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
+      <header
+        className="topbar"
+        data-titlebar="custom"
+        onPointerDown={onTitlebarPointerDown}
+        onPointerMove={onTitlebarPointerMove}
+        onPointerUp={onTitlebarPointerUp}
+        onDoubleClick={onTitlebarDoubleClick}
+      >
         <div className="brand">
           <DriveTab letter="r" mark accent />
           <span className="brand-name">
@@ -135,6 +180,7 @@ export function App() {
             </span>
           )}
           <ThemeToggle theme={theme} onToggle={() => setTheme(theme === 'graphite' ? 'paper' : 'graphite')} />
+          <WindowControls />
         </div>
       </header>
 

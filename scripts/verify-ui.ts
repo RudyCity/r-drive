@@ -89,6 +89,77 @@ await step('Muat aplikasi', async () => {
   return `title=${title} brand=${brand}`
 })
 
+await step('Title bar kustom dan kontrol jendela tampil', async () => {
+  const bar = page.locator('header[data-titlebar="custom"]')
+  if ((await bar.count()) !== 1) throw new Error('title bar kustom tidak ada')
+  const controls = page.locator('[data-window-controls] button')
+  const count = await controls.count()
+  if (count !== 3) throw new Error(`jumlah kontrol ${count}`)
+  const labels = await controls.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label') ?? ''))
+  if (labels.join('|') !== 'Perkecil jendela|Perbesar jendela|Tutup jendela') {
+    throw new Error(`label ${labels.join('|')}`)
+  }
+  const disabled = await controls.evaluateAll((nodes) => nodes.every((node) => node.hasAttribute('disabled')))
+  if (!disabled) throw new Error('kontrol aktif di mode demo')
+  return '3 kontrol jendela, nonaktif di demo'
+})
+
+await step('Kontrol jendela memanggil IPC di mode desktop', async () => {
+  const desktop = await context.newPage()
+  await desktop.addInitScript(() => {
+    const calls: string[] = []
+    const win = window as unknown as {
+      __rdCalls: string[]
+      __TAURI_INTERNALS__: Record<string, unknown>
+      __TAURI_EVENT_PLUGIN_INTERNALS__: Record<string, unknown>
+    }
+    win.__rdCalls = calls
+    win.__TAURI_INTERNALS__ = {
+      metadata: {
+        currentWindow: { label: 'main' },
+        currentWebview: { label: 'main', windowLabel: 'main' },
+      },
+      transformCallback: () => 1,
+      unregisterCallback: () => undefined,
+      invoke: async (command: string) => {
+        calls.push(command)
+        if (command === 'platform_info') {
+          return {
+            hostname: 'PC-UJI',
+            addresses: ['192.168.1.9'],
+            webClientRunning: true,
+            webClientStartType: 'automatic',
+            backend: 'tauri',
+            version: '0.1.0',
+            os: 'windows',
+          }
+        }
+        if (command === 'list_peers') return []
+        if (command === 'share_status') return null
+        if (command === 'list_mounts') return []
+        if (command === 'plugin:window|is_maximized') return false
+        return null
+      },
+    }
+    win.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined }
+  })
+
+  await desktop.goto('http://127.0.0.1:4173/', { waitUntil: 'networkidle' })
+  await desktop.waitForSelector('.brand-name')
+  const controls = desktop.locator('[data-window-controls] button')
+  const disabled = await controls.evaluateAll((nodes) => nodes.every((node) => node.hasAttribute('disabled')))
+  if (disabled) throw new Error('kontrol tetap nonaktif di mode desktop')
+  await controls.nth(0).click()
+  await controls.nth(1).click()
+  await controls.nth(2).click()
+  const calls = await desktop.evaluate(() => (window as unknown as { __rdCalls: string[] }).__rdCalls)
+  for (const expected of ['plugin:window|minimize', 'plugin:window|toggle_maximize', 'plugin:window|close']) {
+    if (!calls.includes(expected)) throw new Error(`${expected} tidak terpanggil`)
+  }
+  await desktop.close()
+  return 'minimize, toggle maximize, close terpanggil lewat IPC'
+})
+
 await step('Status WebDAV dan mode demo terbaca', async () => {
   const tags = await page.locator('.topbar-actions .tag').allTextContents()
   const text = tags.join(' | ')
@@ -183,7 +254,7 @@ await step('Validasi port menolak nilai tidak sah', async () => {
 await step('Pasang drive berhasil dan muncul di daftar', async () => {
   await page.getByRole('button', { name: 'Pasang drive' }).click()
   await page.waitForSelector('.alert--success', { timeout: 5000 })
-  await page.waitForFunction(() => document.body.innerText.includes('terpasang di PC ini'), undefined, {
+  await page.waitForFunction(() => document.body.innerText.includes('Drive terpasang di PC ini'), undefined, {
     timeout: 5000,
   })
   const mounted = await page.locator('.peer-meta').filter({ hasText: '@8020' }).count()
@@ -195,7 +266,7 @@ await step('Lepas drive menghapus pemetaan', async () => {
   const row = page.locator('.peer').filter({ hasText: 'terpasang' }).first()
   const target = page.locator('.peer').last().getByRole('button', { name: 'Lepas' })
   await target.click().catch(() => row.getByRole('button', { name: 'Lepas' }).click())
-  await page.waitForFunction(() => !document.body.innerText.includes('terpasang di PC ini'), undefined, {
+  await page.waitForFunction(() => !document.body.innerText.includes('Drive terpasang di PC ini'), undefined, {
     timeout: 5000,
   })
   return 'baris drive terpasang hilang'
@@ -207,6 +278,70 @@ await step('Layanan WebClient menampilkan peringatan dan aksi', async () => {
   await warning.getByRole('button', { name: 'Aktifkan layanan' }).click()
   await page.waitForSelector('.alert--danger', { timeout: 5000 })
   return 'aksi menampilkan pesan mode demo'
+})
+
+await step('Status layanan tampil di panel', async () => {
+  const panel = page.locator('.panel').filter({ hasText: 'Pasang sebagai drive' })
+  const text = (await panel.innerText()).replace(/\s+/g, ' ')
+  if (!text.includes('startup manual')) throw new Error(`label startup tidak ada: ${text.slice(0, 120)}`)
+  if (!text.includes('Periksa ulang')) throw new Error('tombol Periksa ulang tidak ada')
+  return 'label startup manual dan tombol Periksa ulang tersedia'
+})
+
+await step('Periksa ulang memberi umpan balik', async () => {
+  await page.getByRole('button', { name: 'Periksa ulang' }).click()
+  await page.waitForFunction(() => document.body.innerText.includes('Status layanan diperiksa ulang.'), undefined, {
+    timeout: 5000,
+  })
+  return 'pesan konfirmasi muncul'
+})
+
+await step('Layanan disabled memandu lewat kebijakan', async () => {
+  await page.goto('http://127.0.0.1:4173/?webclient=disabled', { waitUntil: 'networkidle' })
+  await page.waitForSelector('.brand-name')
+  const alert = page.locator('.alert--warning').filter({ hasText: 'Layanan WebDAV dimatikan oleh kebijakan' })
+  if ((await alert.count()) === 0) throw new Error('peringatan kebijakan tidak tampil')
+  if ((await alert.getByRole('button').count()) !== 0) throw new Error('aksi muncul padahal disabled')
+  const chip = await page.locator('.topbar-actions').innerText()
+  if (!chip.includes('WebDAV belum aktif')) throw new Error(`chip: ${chip}`)
+  return 'tanpa tombol aksi, chip belum aktif'
+})
+
+await step('Layanan berjalan manual menawarkan jadikan otomatis', async () => {
+  await page.goto('http://127.0.0.1:4173/?webclient=running-manual', { waitUntil: 'networkidle' })
+  await page.waitForSelector('.brand-name')
+  const alert = page.locator('.alert--warning').filter({ hasText: 'Layanan berjalan, tapi tidak otomatis' })
+  if ((await alert.count()) === 0) throw new Error('peringatan manual tidak tampil')
+  const chip = await page.locator('.topbar-actions').innerText()
+  if (!chip.includes('WebDAV aktif')) throw new Error(`chip: ${chip}`)
+  await alert.getByRole('button', { name: 'Jadikan otomatis' }).click()
+  await page.waitForSelector('.alert--danger', { timeout: 5000 })
+  return 'tombol Jadikan otomatis ada dan bereaksi'
+})
+
+await step('Mulai ulang layanan ditolak sopan di mode demo', async () => {
+  const close = page.getByRole('button', { name: 'Tutup', exact: true })
+  if ((await close.count()) > 0) await close.click()
+  await page.getByRole('button', { name: 'Mulai ulang' }).click()
+  await page.waitForSelector('.alert--danger', { timeout: 5000 })
+  const text = (await page.locator('.alert--danger').innerText()).replace(/\s+/g, ' ')
+  if (!text.includes('aksi layanan')) throw new Error(`pesan: ${text}`)
+  return text.slice(0, 80)
+})
+
+await step('Hentikan layanan membuka konfirmasi dan Escape menutup', async () => {
+  await page.getByRole('button', { name: 'Hentikan', exact: true }).click()
+  await page.waitForSelector('[role="dialog"]')
+  const title = (await page.locator('#stop-service-title').innerText()).trim()
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+  return `dialog "${title}" ditutup Escape`
+})
+
+await step('Kembali ke status awal panel', async () => {
+  await page.goto('http://127.0.0.1:4173/', { waitUntil: 'networkidle' })
+  await page.waitForSelector('.alert--warning')
+  return 'halaman default siap untuk uji tema'
 })
 
 await step('Ganti tema mengubah token warna', async () => {

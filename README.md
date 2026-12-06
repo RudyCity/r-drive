@@ -23,10 +23,12 @@ aplikasi apa pun membukanya seperti drive lokal. Tidak ada unggahan ke server lu
 - Sisi bagikan menjalankan server WebDAV di Rust (axum). Yang dibuka hanya folder yang
   dipilih, di port yang ditentukan, default 8020. Token sesi adalah segmen path pertama,
   jadi tanpa token yang benar server menjawab 404.
+- Token tidak lagi ikut disiarkan. Beacon LAN hanya membawa nama, port, dan nama folder.
+  PC tujuan menukar token lewat kode pairing 6 digit yang tampil di panel Bagikan.
 - Sisi pakai memanggil `net use` ke alamat `\\host@port\token`. Windows menampilkannya
   sebagai huruf drive biasa.
-- Penemuan share memakai UDP broadcast ke port 47823, jadi PC lain tinggal memilih dari
-  daftar. Jaringan yang memblokir broadcast tetap bisa memakai isian alamat manual.
+- Penemuan share memakai UDP broadcast ke port 47823. Jaringan yang memblokir broadcast
+  tetap bisa memakai isian alamat manual.
 
 Metode WebDAV yang dilayani: OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, MOVE,
 COPY, PROPPATCH, LOCK, UNLOCK, termasuk permintaan Range untuk file besar.
@@ -34,10 +36,15 @@ COPY, PROPPATCH, LOCK, UNLOCK, termasuk permintaan Range untuk file besar.
 ## Yang bisa dilakukan
 
 - Pilih folder, port, dan mode hanya baca atau baca tulis.
+- Kode pairing 6 digit per sesi. PC tujuan harus mengetik kode itu sebelum token dikirim.
+- Sakelar siaran LAN: matikan bila share tidak boleh muncul di daftar PC lain.
+- Batas alamat IP opsional, plus pembatasan percobaan kode dan token per alamat.
 - Lihat sesi aktif: alamat, token, jumlah permintaan, dan lama berjalan.
 - Pasang share sebagai huruf drive, buka di Explorer, lalu lepas kembali.
 - Nyalakan layanan WebClient lewat UAC kalau belum menyala.
 - Tema terang dan gelap. Tema gelap ada di [screenshot ini](docs/desktop-dark.png).
+- Title bar kustom: geser jendela dari bar atas, plus tombol perkecil, perbesar, dan tutup.
+  Jendela terbuka maksimal sejak awal.
 - Dock aktivitas mencatat permintaan WebDAV, pemasangan drive, dan kegagalan.
 
 ## Prasyarat
@@ -81,20 +88,28 @@ PC A, panel **Bagikan folder**:
 
 PC B, panel **Pasang sebagai drive**:
 
-1. Pilih share dari daftar yang terdeteksi, atau tempel alamat lengkap dari PC A.
-2. Pilih huruf drive (default `G:`), tekan **Pasang drive**.
-3. Drive muncul di Explorer. Tombol **Buka** dan **Lepas** ada di daftar drive terpasang.
+1. Pilih share dari daftar yang terdeteksi, lalu ketik **kode pairing** yang tampil di PC A.
+   Tombol **Hubungkan** menukar kode itu dengan token sesi.
+2. Kalau share tidak disiarkan, tempel alamat lengkap dari PC A atau isi host dan port manual,
+   lalu ketik kode pairing yang sama.
+3. Pilih huruf drive (default `G:`), tekan **Pasang drive**.
+4. Drive muncul di Explorer. Tombol **Buka** dan **Lepas** ada di daftar drive terpasang.
 
 Token adalah segmen path pertama, jadi token salah berarti 404. Token dibuat ulang
-setiap sesi.
+setiap sesi, dan kode pairing juga berganti setiap sesi baru.
 
 ## Batasan yang perlu diketahui
 
 - Tauri hanya mendukung toolchain **MSVC**. Percobaan build dengan GNU dan MinGW berhenti
   di tahap link karena batas ordinal export pada cdylib, jadi .exe resmi butuh Visual
   Studio Build Tools.
-- Protokolnya WebDAV di atas HTTP tanpa TLS. Aplikasi ini untuk LAN, jangan dibuka ke
-  internet.
+- Protokolnya WebDAV di atas HTTP tanpa TLS. Token dan isi file lewat jaringan sebagai
+  teks biasa. Aplikasi ini untuk LAN tepercaya, jangan dibuka ke internet. Peringatan
+  yang sama tampil di panel Bagikan saat sesi berjalan.
+- Percobaan kode pairing dan token dibatasi 10 kegagalan per menit per alamat IP.
+  Sesudah itu server menjawab 429 sampai jendela satu menit lewat.
+- Kedua PC harus memakai versi r-drive yang sama. Beacon versi lama yang masih membawa
+  token diabaikan.
 - Satu PC sumber per huruf drive. Windows menolak kredensial berbeda ke host yang sama
   dalam satu sesi (error 1219); putuskan pemetaan lama dulu.
 - Mode hanya baca menolak PUT, DELETE, MKCOL, MOVE, COPY, PROPPATCH di server.
@@ -148,6 +163,7 @@ isi berkas, tulis, hapus, lepas) dan `scripts/test-webdav.ps1` (23 asersi protok
 | UI React + Vite | `src/`, `src/components/`, `src/styles/` |
 | Perintah Tauri | `src-tauri/src/lib.rs` |
 | Server WebDAV | `src-tauri/src/dav.rs` |
+| Pairing kode 6 digit | `src-tauri/src/pair.rs` |
 | Pemasangan drive | `src-tauri/src/mount.rs` |
 | Sesi bagikan | `src-tauri/src/share.rs` |
 | Penemuan LAN (UDP) | `src-tauri/src/discovery.rs` |

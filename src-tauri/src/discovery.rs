@@ -16,6 +16,9 @@ use crate::util::{activity, now_ms};
 
 pub const DISCOVERY_PORT: u16 = 47823;
 const PEER_TTL_MS: u64 = 12_000;
+/// Versi 2 menghapus token dari beacon. Versi lama tidak lagi diterima karena
+/// tokennya disiarkan terbuka.
+const MIN_VERSION: u32 = 2;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,11 +27,9 @@ pub struct Peer {
     pub name: String,
     pub host: String,
     pub port: u16,
-    pub token: String,
     pub folder_name: String,
     pub read_only: bool,
     pub last_seen_ms: u64,
-    pub unc: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,7 +39,6 @@ pub struct Beacon {
     pub version: u32,
     pub name: String,
     pub port: u16,
-    pub token: String,
     pub folder_name: String,
     pub read_only: bool,
     pub at_ms: u64,
@@ -70,7 +70,7 @@ pub fn spawn_listener(app: tauri::AppHandle, state: Arc<DiscoveryState>) {
             match tokio::time::timeout(Duration::from_secs(2), socket.recv_from(&mut buffer)).await {
                 Ok(Ok((length, from))) => {
                     if let Ok(beacon) = serde_json::from_slice::<Beacon>(&buffer[..length]) {
-                        if beacon.app == "r-drive" {
+                        if beacon.app == "r-drive" && beacon.version >= MIN_VERSION {
                             record_peer(&app, &state, beacon, from).await;
                         }
                     }
@@ -103,11 +103,9 @@ async fn record_peer(
         name: beacon.name,
         host: host.clone(),
         port: beacon.port,
-        token: beacon.token.clone(),
         folder_name: beacon.folder_name,
         read_only: beacon.read_only,
         last_seen_ms: now_ms(),
-        unc: format!("\\\\{host}@{}\\{}", beacon.port, beacon.token),
     };
 
     let mut guard = state.peers.lock().await;
@@ -152,7 +150,6 @@ pub fn emit_peers(app: &tauri::AppHandle, peers: Vec<Peer>) {
 pub fn spawn_beacon(
     name: String,
     port: u16,
-    token: String,
     folder_name: String,
     read_only: bool,
 ) -> tauri::async_runtime::JoinHandle<()> {
@@ -165,10 +162,9 @@ pub fn spawn_beacon(
         loop {
             let beacon = Beacon {
                 app: "r-drive".to_string(),
-                version: 1,
+                version: 2,
                 name: name.clone(),
                 port,
-                token: token.clone(),
                 folder_name: folder_name.clone(),
                 read_only,
                 at_ms: now_ms(),
