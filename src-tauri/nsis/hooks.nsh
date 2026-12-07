@@ -9,3 +9,12 @@
   nsExec::ExecToLog 'net.exe start WebClient'
   rdrive_skip_webclient:
 !macroend
+
+; Menu klik kanan dipasang aplikasi saat pertama dijalankan (HKCU, tanpa admin).
+; Uninstaller membersihkannya supaya tidak ada verb yatim yang menunjuk exe hilang.
+!macro NSIS_HOOK_POSTUNINSTALL
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\RDriveShare"
+  DeleteRegKey HKCU "Software\Classes\Drive\shell\RDriveOpen"
+  DeleteRegKey HKCU "Software\Classes\Drive\shell\RDriveUnmount"
+  DeleteRegKey HKCU "Software\r-drive"
+!macroend

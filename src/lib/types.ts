@@ -86,8 +86,8 @@ export interface Bridge {
   platform(): Promise<PlatformInfo>
   pickFolder(): Promise<string | null>
   startShare(config: StartShareConfig): Promise<ShareSession>
-  stopShare(): Promise<void>
-  shareStatus(): Promise<ShareSession | null>
+  stopShare(port: number): Promise<void>
+  shareStatus(): Promise<ShareSession[]>
   listPeers(): Promise<Peer[]>
   pairPeer(host: string, port: number, code: string): Promise<string>
   mountDrive(request: MountRequest): Promise<MountResult>
@@ -96,7 +96,18 @@ export interface Bridge {
   enableWebClient(): Promise<MountResult>
   controlWebClient(action: 'start' | 'stop' | 'restart'): Promise<MountResult>
   openPath(path: string): Promise<void>
+  checkFolders(paths: string[]): Promise<boolean[]>
+  shellMenuEnabled(): Promise<boolean>
+  setShellMenu(enabled: boolean): Promise<boolean>
+  notifyMissingFolder(folder: string): Promise<void>
+  notifyMessage(title: string, body: string): Promise<void>
+  takeShareRequests(): Promise<string[]>
+  acknowledgeShareRequest(path: string): Promise<void>
   onActivity(listener: (event: ActivityEvent) => void): () => void
   onPeers(listener: (peers: Peer[]) => void): () => void
-  onShareState(listener: (session: ShareSession | null) => void): () => void
+  onShareState(listener: (sessions: ShareSession[]) => void): () => void
+  onShareRequest(listener: (path: string) => void): () => void
+  onMountsChanged(listener: () => void): () => void
+  onStartAll(listener: () => void): () => void
+  onHighlightFolder(listener: (folder: string) => void): () => void
 }

@@ -30,6 +30,13 @@ interface MountError {
   message: string
 }
 
+function firstFreeDrive(records: MountRecord[]): string {
+  const used = new Set(records.map((record) => record.drive))
+  const start = DRIVE_LETTERS.indexOf(DEFAULT_DRIVE)
+  const ordered = [...DRIVE_LETTERS.slice(start), ...DRIVE_LETTERS.slice(0, start)]
+  return ordered.find((letter) => !used.has(letter)) ?? DEFAULT_DRIVE
+}
+
 export function MountPanel({ bridge, platform, peers, onPlatformRefresh }: MountPanelProps) {
   const [drive, setDrive] = useState(DEFAULT_DRIVE)
   const [host, setHost] = useState('')
@@ -50,11 +57,19 @@ export function MountPanel({ bridge, platform, peers, onPlatformRefresh }: Mount
   const portError = port.trim().length === 0 || !isValidPort(Number(port)) ? 'Port 1024 sampai 65535.' : null
   const hostError = host.trim().length === 0 ? 'Isi alamat PC yang membagikan.' : isValidHost(host.trim()) ? null : 'Alamat hanya huruf, angka, titik, dan strip.'
   const tokenError = token.trim().length === 0 ? 'Token dari PC yang membagikan.' : isValidToken(token.trim()) ? null : 'Token 6 sampai 40 huruf kecil atau angka.'
-  const formValid = portError === null && hostError === null && tokenError === null
+  const driveError = mounts.some((record) => record.drive === drive)
+    ? `Drive ${drive}: sudah terpasang. Pilih huruf lain.`
+    : null
+  const formValid = portError === null && hostError === null && tokenError === null && driveError === null
 
   const refreshMounts = async () => {
     try {
-      setMounts(await bridge.listMounts())
+      const next = await bridge.listMounts()
+      setMounts(next)
+      setDrive((current) => {
+        if (!next.some((record) => record.drive === current)) return current
+        return firstFreeDrive(next)
+      })
     } catch {
       setMounts([])
     }
@@ -62,7 +77,11 @@ export function MountPanel({ bridge, platform, peers, onPlatformRefresh }: Mount
 
   useEffect(() => {
     void refreshMounts()
+    const offMounts = bridge.onMountsChanged(() => {
+      void refreshMounts()
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    return offMounts
   }, [bridge])
 
   useEffect(() => {
@@ -448,7 +467,7 @@ export function MountPanel({ bridge, platform, peers, onPlatformRefresh }: Mount
       </div>
 
       <div className="field-row--3">
-        <Field label="Drive" htmlFor="mount-drive">
+        <Field label="Drive" htmlFor="mount-drive" error={driveError ?? undefined}>
           <Select
             id="mount-drive"
             value={drive}

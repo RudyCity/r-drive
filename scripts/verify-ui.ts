@@ -135,8 +135,9 @@ await step('Kontrol jendela memanggil IPC di mode desktop', async () => {
           }
         }
         if (command === 'list_peers') return []
-        if (command === 'share_status') return null
+        if (command === 'share_status') return []
         if (command === 'list_mounts') return []
+        if (command === 'take_share_requests') return []
         if (command === 'plugin:window|is_maximized') return false
         return null
       },
@@ -168,35 +169,119 @@ await step('Status WebDAV dan mode demo terbaca', async () => {
   return `tag: ${text}`
 })
 
-await step('Panel bagikan siap dengan nilai awal', async () => {
-  const folder = await page.inputValue('#share-folder').catch(() => '')
-  const port = await page.inputValue('#share-port')
-  if (port !== '8020') throw new Error(`port awal ${port}`)
-  return `port=${port} folder=${folder || '(kontrol pilih folder)'}`
+await step('Panel bagikan menampilkan manajer folder kosong', async () => {
+  const empty = page.locator('.empty').filter({ hasText: 'Belum ada folder' })
+  if ((await empty.count()) === 0) throw new Error('empty state manajer tidak tampil')
+  const meta = await page.locator('.panel').first().locator('.panel-meta').textContent()
+  if (meta?.trim() !== 'belum ada folder') throw new Error(`meta "${meta}"`)
+  return 'manajer tampil dengan daftar kosong'
 })
 
-await step('Mulai bagikan menghasilkan sesi', async () => {
-  await page.getByRole('button', { name: 'Mulai bagikan' }).click()
-  await page.waitForSelector('.unc-box code', { timeout: 5000 })
-  const unc = (await page.textContent('.unc-box code'))?.trim() ?? ''
+await step('Tambah folder mengisi daftar dengan status berhenti', async () => {
+  await page.getByRole('button', { name: 'Tambah folder' }).click()
+  await page.waitForSelector('[role="dialog"]')
+  const port = await page.inputValue('#share-port')
+  if (port !== '8020') throw new Error(`port awal ${port}`)
+  await page.getByRole('button', { name: 'Tambahkan' }).click()
+  await page.waitForSelector('.share-card')
+  const text = await page.locator('.share-card').innerText()
+  if (!text.includes('berhenti')) throw new Error('status kartu bukan berhenti')
+  const meta = await page.locator('.panel').first().locator('.panel-meta').textContent()
+  if (!meta?.includes('1 folder')) throw new Error(`meta "${meta}"`)
+  return `port=${port} status=berhenti`
+})
+
+await step('Mulai membagikan folder pertama', async () => {
+  await page.locator('.share-card').getByRole('button', { name: 'Mulai' }).click()
+  await page.waitForSelector('.share-card .unc-box code', { timeout: 5000 })
+  const unc = (await page.locator('.share-card .unc-box code').first().textContent())?.trim() ?? ''
   if (!unc.startsWith('\\\\')) throw new Error(`alamat UNC "${unc}"`)
   return `unc=${unc}`
 })
 
 await page.screenshot({ path: join(OUT, 'share-live-dark.png'), fullPage: true })
 
+await step('Folder kedua ditambahkan dari dialog', async () => {
+  await page.getByRole('button', { name: 'Tambah folder' }).click()
+  await page.waitForSelector('[role="dialog"]')
+  const port = await page.inputValue('#share-port')
+  if (port !== '8021') throw new Error(`port berikutnya ${port}`)
+  await page.getByRole('button', { name: 'Pilih folder' }).click()
+  await page.waitForFunction(
+    () => document.querySelector('[role="dialog"] .path-display')?.textContent?.includes('arsip'),
+    undefined,
+    { timeout: 5000 },
+  )
+  await page.getByRole('button', { name: 'Tambahkan' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.share-card').length === 2, undefined, {
+    timeout: 5000,
+  })
+  return `folder kedua ditambahkan di port ${port}`
+})
+
+await step('Ubah folder mengganti path, port, dan mode', async () => {
+  await page.locator('.share-card').nth(1).getByRole('button', { name: 'Ubah' }).click()
+  await page.waitForSelector('[role="dialog"]')
+  const title = (await page.locator('#folder-dialog-title').textContent())?.trim()
+  if (title !== 'Ubah folder') throw new Error(`judul dialog "${title}"`)
+  await page.getByRole('button', { name: 'Pilih folder' }).click()
+  await page.waitForFunction(
+    () => document.querySelector('[role="dialog"] .path-display')?.textContent?.includes('media'),
+    undefined,
+    { timeout: 5000 },
+  )
+  await page.fill('#share-port', '8030')
+  await page.getByRole('switch', { name: 'Hanya baca' }).click()
+  await page.getByRole('button', { name: 'Simpan', exact: true }).click()
+  await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+  const text = await page.locator('.share-card').nth(1).innerText()
+  if (!text.includes('media') || !text.includes(':8030') || !text.includes('hanya baca')) {
+    throw new Error(`kartu: ${text.slice(0, 160)}`)
+  }
+  await page.waitForFunction(
+    () => {
+      const raw = window.localStorage.getItem('rdrive.presets')
+      if (!raw) return false
+      const presets = JSON.parse(raw) as Record<string, { port?: number; readOnly?: boolean }>
+      return Object.values(presets).some(
+        (preset) => preset.port === 8030 && preset.readOnly === true,
+      )
+    },
+    undefined,
+    { timeout: 5000 },
+  )
+  return 'path media, port 8030, hanya baca, preset tersimpan'
+})
+
+await step('Mulai folder kedua', async () => {
+  await page.locator('.share-card').nth(1).getByRole('button', { name: 'Mulai' }).click()
+  await page.waitForFunction(
+    () => document.querySelectorAll('.share-card .unc-box').length === 2,
+    undefined,
+    { timeout: 5000 },
+  )
+  const ports = await page.locator('.share-port').allTextContents()
+  return `dua folder aktif di ${ports.join(', ')}`
+})
+
 await step('Salin alamat memberi umpan balik', async () => {
-  const copy = page.getByRole('button', { name: 'Salin' }).first()
-  await copy.click()
-  await page.waitForFunction(() => {
-    const buttons = Array.from(document.querySelectorAll('.unc-box button'))
-    return buttons.some((button) => button.textContent?.includes('Tersalin'))
-  }, undefined, { timeout: 4000 })
+  const card = page.locator('.share-card').first()
+  await card.locator('.unc-box').getByRole('button', { name: 'Salin' }).click()
+  await page.waitForFunction(
+    () => {
+      const first = document.querySelector('.share-card')
+      return Array.from(first?.querySelectorAll('button') ?? []).some((button) =>
+        button.textContent?.includes('Tersalin'),
+      )
+    },
+    undefined,
+    { timeout: 4000 },
+  )
   return 'tombol berubah menjadi "Tersalin"'
 })
 
 await step('Dialog hentikan bisa ditutup Escape', async () => {
-  await page.getByRole('button', { name: 'Hentikan sesi' }).click()
+  await page.locator('.share-card').first().getByRole('button', { name: 'Hentikan' }).click()
   await page.waitForSelector('[role="dialog"]')
   const focused = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '')
   if (focused !== 'Batal') throw new Error(`fokus awal "${focused}"`)
@@ -207,13 +292,283 @@ await step('Dialog hentikan bisa ditutup Escape', async () => {
 
 await page.screenshot({ path: join(OUT, 'dialog-stop.png'), fullPage: true })
 
-await step('Hentikan sesi mengosongkan panel', async () => {
-  await page.getByRole('button', { name: 'Hentikan sesi' }).click()
+await step('Hentikan folder menyisakan kartu di daftar', async () => {
+  await page
+    .locator('.share-card')
+    .filter({ hasText: ':8020' })
+    .getByRole('button', { name: 'Hentikan' })
+    .click()
   await page.getByRole('button', { name: 'Ya, hentikan' }).click()
-  await page.waitForSelector('.unc-box', { state: 'detached', timeout: 5000 })
-  const back = await page.getByRole('button', { name: 'Mulai bagikan' }).isVisible()
-  if (!back) throw new Error('form tidak kembali')
-  return 'form kembali ke keadaan awal'
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.share-card').length === 2 &&
+      document.querySelectorAll('.share-card .unc-box').length === 1,
+    undefined,
+    { timeout: 5000 },
+  )
+  const text = await page.locator('.share-card').filter({ hasText: ':8020' }).innerText()
+  if (!text.includes('berhenti')) throw new Error('kartu tidak berstatus berhenti')
+  return 'kartu tetap ada dengan status berhenti'
+})
+
+await step('Folder berhenti bisa dimulai lagi', async () => {
+  await page
+    .locator('.share-card')
+    .filter({ hasText: ':8020' })
+    .getByRole('button', { name: 'Mulai' })
+    .click()
+  await page.waitForFunction(
+    () => document.querySelectorAll('.share-card .unc-box').length === 2,
+    undefined,
+    { timeout: 5000 },
+  )
+  return 'dua sesi berjalan lagi'
+})
+
+await step('Hapus folder menghentikan lalu menghapus dari daftar', async () => {
+  await page
+    .locator('.share-card')
+    .filter({ hasText: ':8030' })
+    .getByRole('button', { name: 'Hapus' })
+    .click()
+  await page.getByRole('button', { name: 'Ya, hapus' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.share-card').length === 1, undefined, {
+    timeout: 5000,
+  })
+  return 'satu folder tersisa'
+})
+
+await step('Hentikan folder terakhir tetap di daftar', async () => {
+  await page.locator('.share-card').getByRole('button', { name: 'Hentikan' }).click()
+  await page.getByRole('button', { name: 'Ya, hentikan' }).click()
+  await page.waitForFunction(
+    () => document.querySelectorAll('.share-card .unc-box').length === 0,
+    undefined,
+    { timeout: 5000 },
+  )
+  return 'tidak ada sesi berjalan'
+})
+
+await step('Daftar folder bertahan setelah halaman dimuat ulang', async () => {
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForSelector('.share-card')
+  const cards = await page.locator('.share-card').count()
+  if (cards !== 1) throw new Error(`jumlah kartu ${cards}`)
+  const text = await page.locator('.share-card').innerText()
+  if (!text.includes('berhenti')) throw new Error('status setelah muat ulang bukan berhenti')
+  const meta = await page.locator('.panel').first().locator('.panel-meta').textContent()
+  if (!meta?.includes('1 folder')) throw new Error(`meta "${meta}"`)
+  return 'folder tersimpan di localStorage'
+})
+
+await step('Hapus folder terakhir mengosongkan manajer', async () => {
+  await page.locator('.share-card').getByRole('button', { name: 'Hapus' }).click()
+  await page.getByRole('button', { name: 'Ya, hapus' }).click()
+  await page.waitForSelector('.share-card', { state: 'detached', timeout: 5000 })
+  const empty = page.locator('.empty').filter({ hasText: 'Belum ada folder' })
+  if ((await empty.count()) === 0) throw new Error('empty state tidak kembali')
+  return 'daftar kosong lagi'
+})
+
+await step('Preset pengaturan per path terisi otomatis', async () => {
+  await page.evaluate((folder) => {
+    window.localStorage.setItem(
+      'rdrive.presets',
+      JSON.stringify({
+        [folder.toLowerCase()]: {
+          port: 8040,
+          readOnly: true,
+          discoverable: false,
+          allowedIps: ['192.168.1.77'],
+        },
+      }),
+    )
+  }, 'D:\\rudy')
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForSelector('.brand-name')
+  await page.getByRole('button', { name: 'Tambah folder' }).click()
+  await page.waitForSelector('[role="dialog"]')
+  const port = await page.inputValue('#share-port')
+  const readOnly = await page.getByRole('switch', { name: 'Hanya baca' }).getAttribute('aria-checked')
+  const lan = await page.getByRole('switch', { name: 'Umumkan share ke LAN' }).getAttribute('aria-checked')
+  const ips = await page.inputValue('#share-allow')
+  if (port !== '8040' || readOnly !== 'true' || lan !== 'false' || !ips.includes('192.168.1.77')) {
+    throw new Error(`port=${port} baca=${readOnly} lan=${lan} ip=${ips}`)
+  }
+  await page.getByRole('button', { name: 'Batal' }).click()
+  await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+  return 'port 8040, hanya baca, LAN mati, IP preset terisi'
+})
+
+await step('Preset bernama bisa disimpan dan dipakai lintas folder', async () => {
+  await page.getByRole('button', { name: 'Tambah folder' }).click()
+  await page.waitForSelector('[role="dialog"]')
+  await page.fill('#share-port', '8045')
+  await page.fill('#preset-name', 'Arsip baca')
+  await page.getByRole('button', { name: 'Simpan preset' }).click()
+  await page.waitForFunction(() => document.querySelector('#preset-name')?.value === '')
+  await page.getByRole('button', { name: 'Batal' }).click()
+  await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+
+  await page.getByRole('button', { name: 'Tambah folder' }).click()
+  await page.waitForSelector('[role="dialog"]')
+  await page.locator('#folder-preset').click()
+  await page.getByRole('option', { name: 'Arsip baca' }).click()
+  const port = await page.inputValue('#share-port')
+  const readOnly = await page.getByRole('switch', { name: 'Hanya baca' }).getAttribute('aria-checked')
+  const lan = await page.getByRole('switch', { name: 'Umumkan share ke LAN' }).getAttribute('aria-checked')
+  if (port !== '8045' || readOnly !== 'true' || lan !== 'false') {
+    throw new Error(`port=${port} baca=${readOnly} lan=${lan}`)
+  }
+  await page.getByRole('button', { name: 'Batal' }).click()
+  return 'preset bernama diterapkan ke folder lain'
+})
+
+await step('Kelola preset bisa dilihat dan dihapus', async () => {
+  await page.getByRole('button', { name: 'Kelola preset' }).click()
+  await page.waitForSelector('#preset-manager-title')
+  const dialog = page.locator('[role="dialog"]').filter({ hasText: 'Kelola preset' })
+  const text = (await dialog.innerText()).toLowerCase()
+  if (!text.includes('arsip baca') || !text.includes('d:\\rudy')) {
+    throw new Error(`isi dialog: ${text.slice(0, 160)}`)
+  }
+  await dialog
+    .locator('.peer')
+    .filter({ hasText: 'Arsip baca' })
+    .getByRole('button', { name: 'Hapus' })
+    .click()
+  await page.waitForFunction(
+    () => !document.querySelector('[role="dialog"]')?.textContent?.includes('Arsip baca'),
+  )
+  await dialog.getByRole('button', { name: 'Tutup' }).click()
+  return 'preset bernama terlihat lalu terhapus'
+})
+
+await step('Interval cek folder bisa diatur dan tersimpan', async () => {
+  await page.fill('#check-interval', '45')
+  await page.locator('#check-interval').blur()
+  if ((await page.inputValue('#check-interval')) !== '45') throw new Error('nilai tidak tersimpan')
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForSelector('#check-interval')
+  if ((await page.inputValue('#check-interval')) !== '45') {
+    throw new Error('nilai hilang setelah muat ulang')
+  }
+  return 'interval 45 detik tersimpan'
+})
+
+await step('Error Mulai tampil di kartu dengan tombol Coba lagi', async () => {
+  await page.evaluate((folder) => {
+    window.localStorage.setItem(
+      'rdrive.folders',
+      JSON.stringify([
+        { id: 'gagal-1', folder, port: 8036, readOnly: false, discoverable: true, allowedIps: [] },
+      ]),
+    )
+  }, 'D:\\gagal')
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForSelector('.share-card')
+  await page.locator('.share-card').getByRole('button', { name: 'Mulai' }).click()
+  await page.waitForSelector('.share-card .alert--danger', { timeout: 5000 })
+  const text = await page.locator('.share-card .alert--danger').innerText()
+  if (!text.includes('sengaja gagal')) throw new Error(`isi error "${text}"`)
+  const global = await page.locator('.panel-body > .alert--danger').count()
+  if (global !== 0) throw new Error('alert global ikut muncul')
+  if ((await page.getByRole('button', { name: 'Coba lagi' }).count()) === 0) {
+    throw new Error('tombol Coba lagi tidak ada')
+  }
+  return 'error di kartu, tombol Coba lagi ada'
+})
+
+await step('Coba lagi memulai folder yang gagal', async () => {
+  await page.getByRole('button', { name: 'Coba lagi' }).click()
+  await page.waitForSelector('.share-card .unc-box code', { timeout: 5000 })
+  if ((await page.locator('.share-card .alert--danger').count()) !== 0) {
+    throw new Error('error lama masih tampil')
+  }
+  return 'retry berhasil, error hilang'
+})
+
+await step('Hentikan dan hapus folder gagal', async () => {
+  await page.locator('.share-card').getByRole('button', { name: 'Hentikan' }).click()
+  await page.getByRole('button', { name: 'Ya, hentikan' }).click()
+  await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+  await page.locator('.share-card').getByRole('button', { name: 'Hapus' }).click()
+  await page.getByRole('button', { name: 'Ya, hapus' }).click()
+  await page.waitForSelector('.share-card', { state: 'detached', timeout: 5000 })
+  return 'folder gagal dibersihkan'
+})
+
+await step('Error kartu hilang otomatis setelah 10 detik', async () => {
+  await page.evaluate((folder) => {
+    window.localStorage.setItem(
+      'rdrive.folders',
+      JSON.stringify([
+        { id: 'gagal-2', folder, port: 8037, readOnly: false, discoverable: true, allowedIps: [] },
+      ]),
+    )
+  }, 'D:\\gagal2')
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForSelector('.share-card')
+  await page.locator('.share-card').getByRole('button', { name: 'Mulai' }).click()
+  await page.waitForSelector('.share-card .alert--danger', { timeout: 5000 })
+  await page.waitForTimeout(11_000)
+  if ((await page.locator('.share-card .alert--danger').count()) !== 0) {
+    throw new Error('error belum hilang setelah 11 detik')
+  }
+  return 'error hilang otomatis'
+})
+
+await step('Hapus folder gagal kedua', async () => {
+  await page.locator('.share-card').getByRole('button', { name: 'Hapus' }).click()
+  await page.getByRole('button', { name: 'Ya, hapus' }).click()
+  await page.waitForSelector('.share-card', { state: 'detached', timeout: 5000 })
+  return 'daftar bersih'
+})
+
+await step('Folder hilang ditandai dan Mulai dinonaktifkan', async () => {
+  await page.evaluate((folder) => {
+    window.localStorage.setItem(
+      'rdrive.folders',
+      JSON.stringify([
+        { id: 'missing-1', folder, port: 8035, readOnly: false, discoverable: true, allowedIps: [] },
+      ]),
+    )
+  }, 'Z:\\hilang')
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForSelector('.share-card')
+  await page.waitForFunction(() => document.body.innerText.includes('folder tidak ditemukan'), undefined, {
+    timeout: 5000,
+  })
+  const start = page.locator('.share-card').getByRole('button', { name: 'Mulai' })
+  if (!(await start.isDisabled())) throw new Error('tombol Mulai masih aktif')
+  return 'tag muncul dan Mulai nonaktif'
+})
+
+await step('Hapus folder hilang membersihkan daftar', async () => {
+  await page.locator('.share-card').getByRole('button', { name: 'Hapus' }).click()
+  await page.getByRole('button', { name: 'Ya, hapus' }).click()
+  await page.waitForSelector('.share-card', { state: 'detached', timeout: 5000 })
+  return 'daftar kosong'
+})
+
+await step('Sakelar menu klik kanan bisa dimatikan dan dinyalakan', async () => {
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Menu klik kanan Explorer"]')?.getAttribute('aria-checked') === 'true',
+    undefined,
+    { timeout: 5000 },
+  )
+  const toggle = page.getByRole('switch', { name: 'Menu klik kanan Explorer' })
+  await toggle.click()
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Menu klik kanan Explorer"]')?.getAttribute('aria-checked') === 'false',
+  )
+  const off = await page.locator('.section').filter({ hasText: 'Integrasi Explorer' }).innerText()
+  if (!off.includes('mati')) throw new Error('tag tidak berubah menjadi mati')
+  await toggle.click()
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Menu klik kanan Explorer"]')?.getAttribute('aria-checked') === 'true',
+  )
+  return 'mati lalu aktif lagi'
 })
 
 await step('Daftar share terdeteksi tampil', async () => {
@@ -251,25 +606,63 @@ await step('Validasi port menolak nilai tidak sah', async () => {
   return 'tombol nonaktif dan aria-invalid aktif'
 })
 
-await step('Pasang drive berhasil dan muncul di daftar', async () => {
+await step('Pasang drive pertama berhasil', async () => {
   await page.getByRole('button', { name: 'Pasang drive' }).click()
-  await page.waitForSelector('.alert--success', { timeout: 5000 })
-  await page.waitForFunction(() => document.body.innerText.includes('Drive terpasang di PC ini'), undefined, {
-    timeout: 5000,
-  })
+  await page.waitForFunction(
+    () => document.querySelectorAll('.peer .drive-tab--accent').length === 1,
+    undefined,
+    { timeout: 5000 },
+  )
   const mounted = await page.locator('.peer-meta').filter({ hasText: '@8020' }).count()
   if (mounted < 1) throw new Error('drive tidak tercatat')
-  return 'alert sukses dan baris drive terpasang muncul'
+  return 'satu drive terpasang'
 })
 
-await step('Lepas drive menghapus pemetaan', async () => {
-  const row = page.locator('.peer').filter({ hasText: 'terpasang' }).first()
-  const target = page.locator('.peer').last().getByRole('button', { name: 'Lepas' })
-  await target.click().catch(() => row.getByRole('button', { name: 'Lepas' }).click())
-  await page.waitForFunction(() => !document.body.innerText.includes('Drive terpasang di PC ini'), undefined, {
-    timeout: 5000,
-  })
-  return 'baris drive terpasang hilang'
+await step('Huruf drive berikutnya dipilih otomatis', async () => {
+  const drive = await page.locator('#mount-drive .select-value').textContent()
+  if (drive?.trim() !== 'H:') throw new Error(`drive berikutnya ${drive}`)
+  return 'drive H: menunggu pemasangan berikutnya'
+})
+
+await step('Pasang drive kedua dari peer lain', async () => {
+  const peer = page.locator('.peer').filter({ hasText: 'PC-STUDIO' })
+  await peer.getByRole('button', { name: 'Pakai' }).click()
+  await page.getByRole('button', { name: 'Pasang drive' }).click()
+  await page.waitForFunction(
+    () => document.querySelectorAll('.peer .drive-tab--accent').length === 2,
+    undefined,
+    { timeout: 5000 },
+  )
+  const rows = await page.locator('.peer .drive-tab--accent').allTextContents()
+  return `dua drive terpasang: ${rows.join(', ')}`
+})
+
+await step('Lepas satu drive menyisakan drive lain', async () => {
+  const row = page
+    .locator('.peer')
+    .filter({ has: page.locator('.drive-tab--accent') })
+    .first()
+  await row.getByRole('button', { name: 'Lepas' }).click()
+  await page.waitForFunction(
+    () => document.querySelectorAll('.peer .drive-tab--accent').length === 1,
+    undefined,
+    { timeout: 5000 },
+  )
+  return 'satu drive tersisa'
+})
+
+await step('Lepas drive terakhir menghapus daftar', async () => {
+  const row = page
+    .locator('.peer')
+    .filter({ has: page.locator('.drive-tab--accent') })
+    .first()
+  await row.getByRole('button', { name: 'Lepas' }).click()
+  await page.waitForFunction(
+    () => document.querySelectorAll('.peer .drive-tab--accent').length === 0,
+    undefined,
+    { timeout: 5000 },
+  )
+  return 'daftar drive terpasang kosong'
 })
 
 await step('Layanan WebClient menampilkan peringatan dan aksi', async () => {

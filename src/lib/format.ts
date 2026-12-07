@@ -26,6 +26,14 @@ export function isValidPort(value: number): boolean {
   return Number.isInteger(value) && value >= 1024 && value <= 65535
 }
 
+/** Port bebas berikutnya, dipakai supaya tiap folder dapat port sendiri. */
+export function nextAvailablePort(used: number[], start = DEFAULT_PORT): number {
+  const taken = new Set(used)
+  let candidate = start
+  while (taken.has(candidate) && candidate < 65535) candidate += 1
+  return candidate
+}
+
 export function isValidToken(value: string): boolean {
   return /^[a-z0-9]{6,40}$/.test(value)
 }

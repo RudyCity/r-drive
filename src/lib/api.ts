@@ -39,8 +39,8 @@ function createTauriBridge(): Bridge {
       return typeof picked === 'string' ? picked : null
     },
     startShare: (config: StartShareConfig) => invoke<ShareSession>('start_share', { config }),
-    stopShare: () => invoke<void>('stop_share'),
-    shareStatus: () => invoke<ShareSession | null>('share_status'),
+    stopShare: (port: number) => invoke<void>('stop_share', { port }),
+    shareStatus: () => invoke<ShareSession[]>('share_status'),
     listPeers: () => invoke<Peer[]>('list_peers'),
     pairPeer: (host: string, port: number, code: string) => invoke<string>('pair_peer', { host, port, code }),
     mountDrive: (request: MountRequest) => invoke<MountResult>('mount_drive', { request }),
@@ -49,9 +49,23 @@ function createTauriBridge(): Bridge {
     enableWebClient: () => invoke<MountResult>('enable_webclient'),
     controlWebClient: (action) => invoke<MountResult>('control_webclient', { action }),
     openPath: (path: string) => invoke<void>('open_path', { path }),
+    checkFolders: (paths: string[]) => invoke<boolean[]>('check_folders', { folders: paths }),
+    shellMenuEnabled: () => invoke<boolean>('shell_menu_enabled'),
+    setShellMenu: (enabled: boolean) => invoke<boolean>('set_shell_menu', { enabled }),
+    notifyMissingFolder: (folder: string) =>
+      invoke<void>('notify_missing_folder', { folder }),
+    notifyMessage: (title: string, body: string) =>
+      invoke<void>('notify_message', { title, body }),
+    takeShareRequests: () => invoke<string[]>('take_share_requests'),
+    acknowledgeShareRequest: (path: string) =>
+      invoke<void>('acknowledge_share_request', { path }),
     onActivity: (listener) => subscribe<ActivityEvent>('rdrive://activity', listener),
     onPeers: (listener) => subscribe<Peer[]>('rdrive://peers', listener),
-    onShareState: (listener) => subscribe<ShareSession | null>('rdrive://share', listener),
+    onShareState: (listener) => subscribe<ShareSession[]>('rdrive://share', listener),
+    onShareRequest: (listener) => subscribe<string>('rdrive://share-request', listener),
+    onMountsChanged: (listener) => subscribe<null>('rdrive://mounts-changed', () => listener()),
+    onStartAll: (listener) => subscribe<null>('rdrive://start-all', () => listener()),
+    onHighlightFolder: (listener) => subscribe<string>('rdrive://highlight-folder', listener),
   }
 }
 

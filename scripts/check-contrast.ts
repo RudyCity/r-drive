@@ -55,8 +55,10 @@ const BASE_SELECTORS = [
 ]
 
 const LIVE_SELECTORS = [
-  '.stat-label',
-  '.stat-value',
+  '.share-name',
+  '.share-path',
+  '.share-port',
+  '.share-pair code',
   '.log-time',
   '.log-text',
   '.log-kind',
@@ -187,7 +189,11 @@ for (const theme of ['graphite', 'paper'] as const) {
 await page.getByRole('button', { name: /^Tema saat ini/ }).click()
 await page.waitForFunction(() => document.documentElement.dataset.theme === 'graphite')
 
-await page.getByRole('button', { name: 'Mulai bagikan' }).click()
+await page.getByRole('button', { name: 'Tambah folder' }).click()
+await page.waitForSelector('[role="dialog"]')
+await page.getByRole('button', { name: 'Tambahkan' }).click()
+await page.waitForSelector('.share-card')
+await page.locator('.share-card').getByRole('button', { name: 'Mulai' }).click()
 await page.waitForSelector('.unc-box code', { timeout: 5000 })
 const live = await page.evaluate(measureInPage, LIVE_SELECTORS)
 report('sesi berjalan (graphite)', live.out)

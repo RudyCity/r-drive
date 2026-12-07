@@ -74,6 +74,8 @@ if ($Mode -eq 'protocol') {
   $range = Invoke-Dav -Method 'GET' -Url "$base/note.txt" -Headers @{ Range = 'bytes=0-1' }
   Assert 'GET range' ($range.Status -eq 206 -and $range.Body -eq 'ha') ("status {0}, isi '{1}'" -f $range.Status, $range.Body)
 
+  # Bersihkan sisa run sebelumnya supaya skrip bisa dijalankan berulang.
+  $null = Invoke-Dav -Method 'DELETE' -Url "$base/sub"
   $mkcol = Invoke-Dav -Method 'MKCOL' -Url "$base/sub"
   Assert 'MKCOL folder' ($mkcol.Status -eq 201) ("status {0}" -f $mkcol.Status)
 

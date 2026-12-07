@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::net::UdpSocket;
 use tokio::sync::Mutex;
 
-use crate::util::{activity, now_ms};
+use crate::util::{activity, hostname, now_ms};
 
 pub const DISCOVERY_PORT: u16 = 47823;
 const PEER_TTL_MS: u64 = 12_000;
@@ -93,8 +93,9 @@ async fn record_peer(
     from: SocketAddr,
 ) {
     let host = from.ip().to_string();
-    if host.starts_with("127.") {
-        // Beacon dari PC ini sendiri tidak perlu ditampilkan.
+    if host.starts_with("127.") || is_local_beacon(&beacon.name, &hostname()) {
+        // Beacon dari PC ini sendiri tidak perlu ditampilkan. Broadcast juga
+        // kembali ke pengirim lewat alamat LAN, bukan 127.0.0.1.
         return;
     }
     let id = format!("{}:{}", beacon.name, beacon.port);
@@ -145,6 +146,23 @@ pub fn emit_peers(app: &tauri::AppHandle, peers: Vec<Peer>) {
     let mut sorted = peers;
     sorted.sort_by(|left, right| left.name.cmp(&right.name));
     let _ = app.emit("rdrive://peers", sorted);
+}
+
+fn is_local_beacon(name: &str, local_name: &str) -> bool {
+    !name.is_empty() && name.eq_ignore_ascii_case(local_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_local_beacon;
+
+    #[test]
+    fn beacon_from_same_machine_is_ignored() {
+        assert!(is_local_beacon("DESKTOP-1", "desktop-1"));
+        assert!(is_local_beacon("pc-kantor", "PC-KANTOR"));
+        assert!(!is_local_beacon("PC-LAIN", "PC-KANTOR"));
+        assert!(!is_local_beacon("", "PC-KANTOR"));
+    }
 }
 
 pub fn spawn_beacon(

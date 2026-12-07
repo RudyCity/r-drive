@@ -28,12 +28,18 @@ use tokio::sync::oneshot;
 const MAX_COPY_DEPTH: usize = 64;
 const FAIL_LIMIT: u32 = 10;
 const FAIL_WINDOW: Duration = Duration::from_secs(60);
+const LOCK_TTL: Duration = Duration::from_secs(3600);
 
 /// Penerima log aktivitas; Tauri memberi closure yang memancarkan event.
 pub type ActivitySink = Arc<dyn Fn(&str, String, &str) + Send + Sync>;
 
 struct Attempts {
     count: u32,
+    since: Instant,
+}
+
+struct LockEntry {
+    token: String,
     since: Instant,
 }
 
@@ -47,6 +53,7 @@ pub struct DavCtx {
     allowed_ips: Vec<IpAddr>,
     token_fails: Mutex<HashMap<IpAddr, Attempts>>,
     pair_fails: Mutex<HashMap<IpAddr, Attempts>>,
+    locks: Mutex<HashMap<PathBuf, LockEntry>>,
 }
 
 pub struct DavServer {
@@ -75,6 +82,7 @@ pub fn spawn(
         allowed_ips,
         token_fails: Mutex::new(HashMap::new()),
         pair_fails: Mutex::new(HashMap::new()),
+        locks: Mutex::new(HashMap::new()),
     });
     let router = Router::new().fallback(handle).with_state(ctx);
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
@@ -108,6 +116,9 @@ fn attempts_exceeded(fails: &Mutex<HashMap<IpAddr, Attempts>>, ip: IpAddr) -> bo
 
 fn record_failure(fails: &Mutex<HashMap<IpAddr, Attempts>>, ip: IpAddr) {
     let mut guard = fails.lock().unwrap_or_else(|poison| poison.into_inner());
+    if guard.len() > 64 {
+        guard.retain(|_, entry| entry.since.elapsed() < FAIL_WINDOW);
+    }
     let entry = guard.entry(ip).or_insert_with(|| Attempts {
         count: 0,
         since: Instant::now(),
@@ -146,8 +157,19 @@ async fn handle(
     let headers = request.headers().clone();
     let raw_path = request.uri().path().to_string();
 
+    if method == Method::OPTIONS && raw_path == "/" {
+        return options_response();
+    }
+
     if raw_path == "/pair" || raw_path == "/pair/" {
         return pairing(&ctx, ip, method, request).await;
+    }
+
+    if attempts_exceeded(&ctx.token_fails, ip) {
+        return plain(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Terlalu banyak percobaan. Tunggu satu menit.",
+        );
     }
 
     let relative = match strip_token(&raw_path, &ctx.token) {
@@ -155,24 +177,22 @@ async fn handle(
         None => {
             if method != Method::OPTIONS && raw_path != "/" {
                 record_failure(&ctx.token_fails, ip);
-                if attempts_exceeded(&ctx.token_fails, ip) {
-                    (ctx.log)(
-                        "ERROR",
-                        format!("Terlalu banyak token salah dari {ip}. Permintaan ditahan."),
-                        "warn",
-                    );
-                    return plain(StatusCode::TOO_MANY_REQUESTS, "Terlalu banyak percobaan. Tunggu satu menit.");
-                }
             }
             return plain(StatusCode::NOT_FOUND, "Alamat tidak dikenali.");
         }
     };
-    let target = match resolve(&ctx.root, &relative) {
+    let target = match resolve(&ctx.root, &relative).await {
         Some(value) => value,
         None => return plain(StatusCode::FORBIDDEN, "Path ditolak."),
     };
-    if ctx.read_only && is_mutating(&raw_path_method(&method)) {
+    if relative.is_empty() && is_mutating(method.as_str()) {
+        return plain(StatusCode::FORBIDDEN, "Akar share tidak bisa diubah.");
+    }
+    if ctx.read_only && is_mutating(method.as_str()) {
         return plain(StatusCode::FORBIDDEN, "Sesi ini hanya baca.");
+    }
+    if is_mutating(method.as_str()) && lock_blocks(&ctx, &target, &headers) {
+        return plain(StatusCode::LOCKED, "Berkas sedang dikunci klien lain.");
     }
 
     ctx.requests.fetch_add(1, Ordering::Relaxed);
@@ -193,8 +213,8 @@ async fn handle(
         "MOVE" => move_or_copy(&ctx, &headers, &target, true).await,
         "COPY" => move_or_copy(&ctx, &headers, &target, false).await,
         "PROPPATCH" => proppatch(),
-        "LOCK" => lock_response(),
-        "UNLOCK" => empty(StatusCode::NO_CONTENT),
+        "LOCK" => lock_target(&ctx, &target),
+        "UNLOCK" => unlock_target(&ctx, &target, &headers),
         _ => method_not_allowed(),
     }
 }
@@ -204,6 +224,13 @@ async fn handle(
 async fn pairing(ctx: &Arc<DavCtx>, ip: IpAddr, method: Method, request: Request) -> Response {
     if method != Method::POST {
         return plain(StatusCode::METHOD_NOT_ALLOWED, "Hanya POST yang dilayani di /pair.");
+    }
+
+    if attempts_exceeded(&ctx.pair_fails, ip) {
+        return plain(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Terlalu banyak percobaan. Tunggu satu menit.",
+        );
     }
 
     let body = match to_bytes(request.into_body(), 1024).await {
@@ -249,10 +276,6 @@ async fn pairing(ctx: &Arc<DavCtx>, ip: IpAddr, method: Method, request: Request
     plain(StatusCode::FORBIDDEN, "Kode pairing salah.")
 }
 
-fn raw_path_method(method: &Method) -> String {
-    method.as_str().to_string()
-}
-
 fn is_mutating(method: &str) -> bool {
     matches!(
         method,
@@ -273,7 +296,7 @@ fn strip_token(path: &str, token: &str) -> Option<String> {
         }
     }
     let candidate = decoded.get(start)?;
-    if !candidate.eq_ignore_ascii_case(token) {
+    if !constant_eq(&candidate.to_ascii_lowercase(), &token.to_ascii_lowercase()) {
         return None;
     }
     let rest: Vec<&str> = decoded
@@ -290,7 +313,7 @@ fn decode_segment(segment: &str) -> String {
         .to_string()
 }
 
-fn resolve(root: &Path, relative: &str) -> Option<PathBuf> {
+fn resolve_blocking(root: &Path, relative: &str) -> Option<PathBuf> {
     let mut path = root.to_path_buf();
     for segment in relative.split('/') {
         if segment.is_empty() || segment == "." {
@@ -325,7 +348,28 @@ fn resolve(root: &Path, relative: &str) -> Option<PathBuf> {
     }
 }
 
+/// `std::fs::canonicalize` memblokir thread, jadi dijalankan di worker blocking.
+async fn resolve(root: &Path, relative: &str) -> Option<PathBuf> {
+    let root = root.to_path_buf();
+    let relative = relative.to_string();
+    tokio::task::spawn_blocking(move || resolve_blocking(&root, &relative))
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn propfind(ctx: &DavCtx, headers: &HeaderMap, target: &Path, relative: &str) -> Response {
+    if headers
+        .get("depth")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.eq_ignore_ascii_case("infinity"))
+        .unwrap_or(false)
+    {
+        return plain(
+            StatusCode::FORBIDDEN,
+            "Depth infinity tidak didukung. Pakai 0 atau 1.",
+        );
+    }
     let metadata = match fs::metadata(target).await {
         Ok(value) => value,
         Err(_) => return plain(StatusCode::NOT_FOUND, "Tidak ditemukan."),
@@ -636,9 +680,8 @@ async fn put_file(target: &Path, body: Body) -> Response {
     }
     drop(file);
 
-    if existed {
-        let _ = fs::remove_file(target).await;
-    }
+    // rename mengganti berkas tujuan pada volume yang sama, jadi tujuan tidak
+    // dihapus lebih dulu dan pembaca tidak pernah melihat berkas hilang.
     if let Err(error) = fs::rename(&temp, target).await {
         let _ = fs::remove_file(&temp).await;
         return plain(
@@ -703,12 +746,18 @@ async fn move_or_copy(ctx: &DavCtx, headers: &HeaderMap, source: &Path, is_move:
         Some(value) => value,
         None => return plain(StatusCode::BAD_REQUEST, "Alamat tujuan tidak dikenali."),
     };
-    let target = match resolve(&ctx.root, &destination_relative) {
+    if destination_relative.is_empty() {
+        return plain(StatusCode::FORBIDDEN, "Akar share tidak bisa dijadikan tujuan.");
+    }
+    let target = match resolve(&ctx.root, &destination_relative).await {
         Some(value) => value,
         None => return plain(StatusCode::FORBIDDEN, "Tujuan ditolak."),
     };
     if target == source {
         return empty(StatusCode::NO_CONTENT);
+    }
+    if lock_blocks(ctx, source, headers) || lock_blocks(ctx, &target, headers) {
+        return plain(StatusCode::LOCKED, "Berkas sedang dikunci klien lain.");
     }
     let overwrite = headers
         .get("overwrite")
@@ -730,7 +779,7 @@ async fn move_or_copy(ctx: &DavCtx, headers: &HeaderMap, source: &Path, is_move:
         }
     }
 
-    if existed {
+    if existed && fs::metadata(&target).await.map(|meta| meta.is_dir()).unwrap_or(false) {
         if let Err(error) = remove_path(&target).await {
             return plain(
                 StatusCode::CONFLICT,
@@ -832,12 +881,59 @@ fn proppatch() -> Response {
     xml_response(StatusCode::MULTI_STATUS, body)
 }
 
-fn lock_response() -> Response {
+fn active_lock(ctx: &DavCtx, target: &Path) -> Option<String> {
+    let mut guard = ctx.locks.lock().unwrap_or_else(|poison| poison.into_inner());
+    let expired = guard
+        .get(target)
+        .map(|entry| entry.since.elapsed() >= LOCK_TTL)
+        .unwrap_or(false);
+    if expired {
+        guard.remove(target);
+    }
+    guard.get(target).map(|entry| entry.token.clone())
+}
+
+/// Penulisan ke berkas yang dikunci harus menyertakan lock token di header If.
+fn lock_blocks(ctx: &DavCtx, target: &Path, headers: &HeaderMap) -> bool {
+    let Some(token) = active_lock(ctx, target) else {
+        return false;
+    };
+    let presented = headers
+        .get("if")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    !presented.contains(token.as_str())
+}
+
+fn normalize_lock_token(value: &str) -> String {
+    value
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .to_string()
+}
+
+fn lock_target(ctx: &DavCtx, target: &Path) -> Response {
+    let mut guard = ctx.locks.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(entry) = guard.get(target) {
+        if entry.since.elapsed() < LOCK_TTL {
+            return plain(StatusCode::LOCKED, "Berkas sudah dikunci klien lain.");
+        }
+        guard.remove(target);
+    }
     let token = format!("opaquelocktoken:{}", random_hex(16));
+    guard.insert(
+        target.to_path_buf(),
+        LockEntry {
+            token: token.clone(),
+            since: Instant::now(),
+        },
+    );
+    drop(guard);
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock>\
 <D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope>\
-<D:depth>infinity</D:depth><D:timeout>Second-3600</D:timeout>\
+<D:depth>0</D:depth><D:timeout>Second-3600</D:timeout>\
 <D:locktoken><D:href>{token}</D:href></D:locktoken></D:activelock></D:lockdiscovery></D:prop>"
     );
     Response::builder()
@@ -847,6 +943,25 @@ fn lock_response() -> Response {
         .header("timeout", "Second-3600")
         .body(Body::from(body))
         .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Gagal menyusun respons."))
+}
+
+fn unlock_target(ctx: &DavCtx, target: &Path, headers: &HeaderMap) -> Response {
+    let presented = match headers
+        .get("lock-token")
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(value) => normalize_lock_token(value),
+        None => return plain(StatusCode::BAD_REQUEST, "Header Lock-Token tidak ada."),
+    };
+    let mut guard = ctx.locks.lock().unwrap_or_else(|poison| poison.into_inner());
+    let Some(entry) = guard.get(target) else {
+        return plain(StatusCode::CONFLICT, "Berkas tidak sedang dikunci.");
+    };
+    if !constant_eq(&presented, &entry.token) {
+        return plain(StatusCode::CONFLICT, "Lock token tidak cocok.");
+    }
+    guard.remove(target);
+    empty(StatusCode::NO_CONTENT)
 }
 
 fn method_not_allowed() -> Response {

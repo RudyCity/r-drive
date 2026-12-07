@@ -1,6 +1,7 @@
 # r-drive
 
-Bagikan satu folder di PC A, lalu pakai sebagai drive di PC B lewat jaringan lokal.
+Bagikan folder di PC A, lalu pakai sebagai drive di PC B lewat jaringan lokal.
+Bisa banyak folder sekaligus, dan hasilnya bisa dipasang sebagai beberapa drive.
 Dua arah: PC B juga bisa membagikan foldernya ke PC A.
 
 ![r-drive di mode demo](docs/desktop-light.png)
@@ -23,6 +24,8 @@ aplikasi apa pun membukanya seperti drive lokal. Tidak ada unggahan ke server lu
 - Sisi bagikan menjalankan server WebDAV di Rust (axum). Yang dibuka hanya folder yang
   dipilih, di port yang ditentukan, default 8020. Token sesi adalah segmen path pertama,
   jadi tanpa token yang benar server menjawab 404.
+- Satu folder satu sesi. Beberapa folder berarti beberapa port (8020, 8021, dan seterusnya),
+  masing-masing dengan token dan kode pairing sendiri.
 - Token tidak lagi ikut disiarkan. Beacon LAN hanya membawa nama, port, dan nama folder.
   PC tujuan menukar token lewat kode pairing 6 digit yang tampil di panel Bagikan.
 - Sisi pakai memanggil `net use` ke alamat `\\host@port\token`. Windows menampilkannya
@@ -35,12 +38,33 @@ COPY, PROPPATCH, LOCK, UNLOCK, termasuk permintaan Range untuk file besar.
 
 ## Yang bisa dilakukan
 
-- Pilih folder, port, dan mode hanya baca atau baca tulis.
+- Pilih beberapa folder lewat satu manajer: tambah folder, Mulai, Hentikan, Ubah, atau Hapus
+  dari daftar. Tiap folder punya port dan mode sendiri.
+- **Ubah** mengganti path folder, port, mode baca tulis, siaran LAN, dan batas IP. Kalau folder
+  sedang berjalan, sesinya dihentikan dulu lalu kartu tetap di daftar dengan status berhenti.
+- Folder yang path-nya hilang ditandai **folder tidak ditemukan** dan tombol Mulai dinonaktifkan.
+  Pemeriksaan jalan saat aplikasi dibuka, saat daftar berubah, saat jendela kembali fokus, dan
+  pada interval yang bisa diatur (5 sampai 3600 detik, default 30). Kalau folder yang sedang
+  dibagikan hilang, Windows menampilkan notifikasi; klik toast membuka jendela dan menyorot
+  kartunya selama toast masih tampil.
+- Pengaturan terakhir per path diingat sebagai preset: saat folder itu ditambahkan lagi, port,
+  mode, siaran LAN, dan batas IP-nya otomatis terisi. Preset bernama juga bisa disimpan dan
+  dipakai lintas folder. Dialog **Kelola preset** menampilkan serta menghapus keduanya.
+- Kegagalan Mulai, Hentikan, atau Hapus tampil di kartu folder yang bersangkutan, bukan sebagai
+  satu alert global. Error hilang sendiri setelah 10 detik dan punya tombol **Coba lagi**.
+- Sakelar **Menu klik kanan Explorer** di panel Bagikan, default aktif.
+- Tooltip dan menu tray menampilkan jumlah folder yang sedang berjalan, plus aksi
+  **Mulai semua folder** dan **Hentikan semua folder**. Keduanya mengirim notifikasi saat selesai.
+- Daftar folder disimpan, jadi tetap ada setelah aplikasi ditutup. Token dan kode pairing
+  tetap dibuat baru setiap sesi.
 - Kode pairing 6 digit per sesi. PC tujuan harus mengetik kode itu sebelum token dikirim.
 - Sakelar siaran LAN: matikan bila share tidak boleh muncul di daftar PC lain.
 - Batas alamat IP opsional, plus pembatasan percobaan kode dan token per alamat.
-- Lihat sesi aktif: alamat, token, jumlah permintaan, dan lama berjalan.
-- Pasang share sebagai huruf drive, buka di Explorer, lalu lepas kembali.
+- Lihat tiap sesi aktif: alamat, token, jumlah permintaan, dan lama berjalan.
+- Pasang beberapa share sebagai beberapa huruf drive, buka di Explorer, lalu lepas kembali.
+  Pemilih huruf otomatis melewati huruf yang sudah terpasang.
+- Menu klik kanan Explorer: folder untuk menambah share, drive r-drive untuk membuka atau
+  melepas pemetaan. Dipasang di HKCU saat aplikasi dijalankan, tanpa izin admin.
 - Nyalakan layanan WebClient lewat UAC kalau belum menyala.
 - Tema terang dan gelap. Tema gelap ada di [screenshot ini](docs/desktop-dark.png).
 - Title bar kustom: geser jendela dari bar atas, plus tombol perkecil, perbesar, dan tutup.
@@ -54,7 +78,8 @@ Di kedua PC:
 1. Windows 10 atau 11.
 2. Layanan WebClient (WebDAV redirector) menyala. Sekali saja, butuh izin admin.
    `Start-Service WebClient`, atau pakai tombol "Aktifkan layanan" di aplikasi.
-3. Port yang dipakai (default 8020) diizinkan di Windows Firewall untuk jaringan privat.
+3. Port yang dipakai tiap share (mulai default 8020) diizinkan di Windows Firewall untuk
+   jaringan privat.
 
 Untuk membangun dari source:
 
@@ -82,9 +107,25 @@ Mode demo menandai setiap aksi dengan label demo di antarmuka dan tidak menyentu
 
 PC A, panel **Bagikan folder**:
 
-1. Pilih folder (default `D:\rudy`), atur port, tentukan hanya baca atau baca tulis.
-2. Tekan **Mulai bagikan**. Aplikasi menampilkan alamat `\\IP@port\token` dan token sesi.
-3. Izinkan port itu di firewall kalau Windows bertanya.
+1. Tekan **Tambah folder**. Pilih foldernya, atur port, lalu tentukan hanya baca atau baca tulis.
+2. Tekan **Tambahkan**. Folder masuk daftar dengan status **berhenti**.
+3. Tekan **Mulai** di kartu folder. Aplikasi menampilkan alamat `\\IP@port\token`, token sesi,
+   dan kode pairing.
+4. Ulangi untuk folder kedua. Port otomatis naik ke nomor berikutnya, dan folder baru punya
+   token serta kode pairing sendiri.
+5. **Hentikan** memutus sesi tetapi kartu folder tetap di daftar. **Ubah** membuka pengaturan
+   path, port, dan mode folder; folder yang sedang berjalan dihentikan dulu. **Hapus**
+   menghentikan sesi lalu menghapus folder dari daftar. File di disk tidak diubah.
+6. Daftar folder tersimpan di PC ini. Setelah aplikasi dibuka lagi, folder tetap ada dalam
+   status berhenti dan bisa dimulai ulang. Folder yang sudah dipindahkan ditandai
+   **folder tidak ditemukan**.
+7. Izinkan port yang dipakai di firewall kalau Windows bertanya.
+
+Sakelar **Menu klik kanan Explorer** ada di panel Bagikan. Saat dimatikan, tiga verb folder
+dan drive r-drive dihapus dari HKCU; saat dinyalakan lagi, verb dipasang ulang. Tray
+menampilkan jumlah folder berjalan di tooltip dan menu, plus aksi mulai atau hentikan semua
+folder. Notifikasi folder hilang memakai notifikasi Windows dan paling andal pada build
+terpasang karena butuh shortcut Start Menu.
 
 PC B, panel **Pasang sebagai drive**:
 
@@ -93,10 +134,25 @@ PC B, panel **Pasang sebagai drive**:
 2. Kalau share tidak disiarkan, tempel alamat lengkap dari PC A atau isi host dan port manual,
    lalu ketik kode pairing yang sama.
 3. Pilih huruf drive (default `G:`), tekan **Pasang drive**.
-4. Drive muncul di Explorer. Tombol **Buka** dan **Lepas** ada di daftar drive terpasang.
+4. Ulangi untuk share lain. Huruf drive berikutnya dipilih otomatis, jadi beberapa folder
+   bisa terpasang sekaligus. Tombol **Buka** dan **Lepas** ada di daftar drive terpasang.
 
 Token adalah segmen path pertama, jadi token salah berarti 404. Token dibuat ulang
 setiap sesi, dan kode pairing juga berganti setiap sesi baru.
+
+Klik kanan di Explorer:
+
+- Folder: **Tambah ke r-drive** membuka aplikasi dan menambah folder ke daftar dengan status
+  berhenti. Sesi baru berjalan setelah Anda menekan **Mulai** di kartunya.
+- Drive r-drive yang terpasang: **Buka drive r-drive** dan **Lepas drive r-drive**.
+
+Menu klik kanan juga bisa dipakai lewat baris perintah:
+
+```powershell
+r-drive.exe --share "D:\arsip"
+r-drive.exe --open-drive G:
+r-drive.exe --unmount-drive G:
+```
 
 ## Batasan yang perlu diketahui
 
@@ -110,20 +166,32 @@ setiap sesi, dan kode pairing juga berganti setiap sesi baru.
   Sesudah itu server menjawab 429 sampai jendela satu menit lewat.
 - Kedua PC harus memakai versi r-drive yang sama. Beacon versi lama yang masih membawa
   token diabaikan.
-- Satu PC sumber per huruf drive. Windows menolak kredensial berbeda ke host yang sama
-  dalam satu sesi (error 1219); putuskan pemetaan lama dulu.
+- Setiap folder memakai port sendiri. Beberapa port berarti beberapa aturan firewall; izinkan
+  rentang port yang Anda pakai, bukan hanya 8020.
+- Windows menolak kredensial berbeda ke server yang sama pada satu sesi (error 1219). Karena
+  setiap folder memakai port sendiri, `\\host@8020\tokenA` dan `\\host@8021\tokenB` dianggap
+  server berbeda dan bisa terpasang bersama. Dua token berbeda pada port yang sama tetap
+  ditolak.
+- Verb **Drive** dari menu klik kanan terpasang untuk semua huruf drive. Aplikasi memeriksa
+  dulu apakah huruf itu benar-benar pemetaan r-drive sebelum membuka atau melepasnya.
 - Mode hanya baca menolak PUT, DELETE, MKCOL, MOVE, COPY, PROPPATCH di server.
 - Penemuan share memakai UDP broadcast ke port 47823; jaringan yang memblokir broadcast
   tetap bisa memakai isian manual.
 - Pemasangan drive butuh layanan WebClient yang menyala. Aplikasi bisa meminta Windows
   menyalakannya lewat UAC.
+- Menu klik kanan baru aktif setelah aplikasi dijalankan sekali. Uninstaller menghapus
+  entri HKCU yang dipasang aplikasi, termasuk preferensi sakelar menunya. Di Windows 11,
+  menu ini ada di daftar **Show more options** karena memakai verb registry lama.
+- Klik notifikasi folder hilang hanya dilaporkan Windows selama toast masih tampil. Setelah
+  toast pindah ke Action Center, klik tidak memicu sorotan kartu.
+- Interval pemeriksaan folder dibatasi 5 sampai 3600 detik. Nilai di luar rentang itu ditolak.
 
 ## Verifikasi
 
 ```bash
 bun run build            # tsc + vite build
 bun run check:ui         # aturan teks dan warna
-bun run verify:ui        # Playwright: 19 cek klik-through, screenshot di verification/
+bun run verify:ui        # Playwright: 52 cek klik-through, screenshot di verification/
 bun run verify:contrast  # kontras WCAG AA dua tema + target sentuh 44px
 ```
 
@@ -166,6 +234,7 @@ isi berkas, tulis, hapus, lepas) dan `scripts/test-webdav.ps1` (23 asersi protok
 | Pairing kode 6 digit | `src-tauri/src/pair.rs` |
 | Pemasangan drive | `src-tauri/src/mount.rs` |
 | Sesi bagikan | `src-tauri/src/share.rs` |
+| Menu klik kanan | `src-tauri/src/shell.rs` |
 | Penemuan LAN (UDP) | `src-tauri/src/discovery.rs` |
 | Uji server tanpa Tauri | `src-tauri/davtest/` |
 | Skrip verifikasi | `scripts/` |

@@ -97,11 +97,23 @@ pub fn webclient_start_type() -> String {
     "unknown".to_string()
 }
 
-/// Menjalankan skrip .cmd sementara dengan satu izin UAC.
-fn run_elevated_script(name: &str, body: &str) -> Result<(bool, String), String> {
-    let path = std::env::temp_dir().join(name);
-    std::fs::write(&path, body)
+/// Menjalankan skrip .cmd sementara dengan satu izin UAC. Nama berkas acak dan
+/// dibuat dengan create_new supaya jalur itu tidak bisa disiapkan pihak lain
+/// sebelum skrip dijalankan dengan hak administrator.
+fn run_elevated_script(body: &str) -> Result<(bool, String), String> {
+    use std::io::Write;
+    let path = std::env::temp_dir().join(format!("rdrive-{}.cmd", crate::dav::random_hex(8)));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
         .map_err(|error| format!("Tidak bisa menulis skrip sementara: {error}"))?;
+    if let Err(error) = file.write_all(body.as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("Tidak bisa menulis skrip sementara: {error}"));
+    }
+    drop(file);
     let display = path.to_string_lossy().replace('\'', "''");
     let elevate =
         format!("Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath '{display}'");
@@ -142,7 +154,6 @@ pub fn enable_webclient() -> MountResult {
     }
 
     let outcome = run_elevated_script(
-        "rdrive-enable-webclient.cmd",
         "@echo off\r\nsc.exe config WebClient start= auto\r\nnet.exe start WebClient\r\n",
     );
     std::thread::sleep(Duration::from_millis(900));
@@ -204,7 +215,7 @@ pub fn control_webclient(action: &str) -> MountResult {
     } else {
         "@echo off\r\nnet.exe stop WebClient\r\nnet.exe start WebClient\r\n"
     };
-    let outcome = run_elevated_script("rdrive-control-webclient.cmd", body);
+    let outcome = run_elevated_script(body);
     std::thread::sleep(Duration::from_millis(1200));
     let running_after = webclient_running();
 

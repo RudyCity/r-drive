@@ -33,7 +33,10 @@ export function App() {
   const bridge = useMemo(() => createBridge(), [])
   const [platform, setPlatform] = useState<PlatformInfo | null>(null)
   const [platformError, setPlatformError] = useState(false)
-  const [session, setSession] = useState<ShareSession | null>(null)
+  const [sessions, setSessions] = useState<ShareSession[]>([])
+  const [incoming, setIncoming] = useState<string[]>([])
+  const [startAllSignal, setStartAllSignal] = useState(0)
+  const [highlight, setHighlight] = useState<{ folder: string; at: number } | null>(null)
   const [peers, setPeers] = useState<Peer[]>([])
   const [activities, setActivities] = useState<ActivityEntry[]>([])
   const [theme, setTheme] = useState<Theme>(initialTheme)
@@ -98,19 +101,43 @@ export function App() {
   useEffect(() => {
     const offActivity = bridge.onActivity(pushActivity)
     const offPeers = bridge.onPeers(setPeers)
-    const offShare = bridge.onShareState(setSession)
+    const offShare = bridge.onShareState(setSessions)
+    const offRequest = bridge.onShareRequest((path) => {
+      setIncoming((current) => (current.includes(path) ? current : [...current, path]))
+      void bridge.acknowledgeShareRequest(path).catch(() => undefined)
+    })
+    const offStartAll = bridge.onStartAll(() => {
+      setStartAllSignal((current) => current + 1)
+    })
+    const offHighlight = bridge.onHighlightFolder((folder) => {
+      setHighlight({ folder, at: Date.now() })
+    })
     void bridge
       .listPeers()
       .then(setPeers)
       .catch(() => setPeers([]))
     void bridge
       .shareStatus()
-      .then(setSession)
-      .catch(() => setSession(null))
+      .then(setSessions)
+      .catch(() => setSessions([]))
+    void bridge
+      .takeShareRequests()
+      .then((paths) => {
+        if (paths.length === 0) return
+        setIncoming((current) => {
+          const merged = [...current]
+          for (const path of paths) if (!merged.includes(path)) merged.push(path)
+          return merged
+        })
+      })
+      .catch(() => undefined)
     return () => {
       offActivity()
       offPeers()
       offShare()
+      offRequest()
+      offStartAll()
+      offHighlight()
     }
   }, [bridge, pushActivity])
 
@@ -120,17 +147,15 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    if (!session) return
+    if (sessions.length === 0) return
     const timer = setInterval(() => {
       void bridge
         .shareStatus()
-        .then((latest) => {
-          if (latest) setSession(latest)
-        })
+        .then(setSessions)
         .catch(() => undefined)
     }, 2500)
     return () => clearInterval(timer)
-  }, [bridge, session])
+  }, [bridge, sessions.length])
 
   const webClientRunning = platform?.webClientRunning ?? false
   const isDemo = bridge.mode === 'demo'
@@ -185,7 +210,17 @@ export function App() {
       </header>
 
       <main className="workspace">
-        <SharePanel bridge={bridge} platform={platform} session={session} onSession={setSession} nowMs={nowMs} />
+        <SharePanel
+          bridge={bridge}
+          platform={platform}
+          sessions={sessions}
+          onSessions={setSessions}
+          nowMs={nowMs}
+          incomingFolder={incoming[0] ?? null}
+          onIncomingHandled={() => setIncoming((current) => current.slice(1))}
+          startAllSignal={startAllSignal}
+          highlight={highlight}
+        />
         <span className="route-marker" aria-hidden="true">
           {'\u25B8'}
         </span>

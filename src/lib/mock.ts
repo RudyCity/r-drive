@@ -1,4 +1,4 @@
-import { DEFAULT_FOLDER, buildUnc } from './format'
+import { buildUnc } from './format'
 import type {
   ActivityEvent,
   Bridge,
@@ -32,10 +32,17 @@ function makeChannel<T>() {
 export function createDemoBridge(): Bridge {
   const activity = makeChannel<ActivityEvent>()
   const peers = makeChannel<Peer[]>()
-  const share = makeChannel<ShareSession | null>()
+  const share = makeChannel<ShareSession[]>()
+  const shareRequest = makeChannel<string>()
+  const mountsChanged = makeChannel<void>()
 
-  let session: ShareSession | null = null
+  let sessions: ShareSession[] = []
   let mounts: MountRecord[] = []
+  let pickCount = 0
+  let shellMenu = true
+  const failedOnce = new Set<string>()
+
+  const demoFolders = ['D:\\arsip', 'E:\\media', 'D:\\kerja']
 
   const demoPeers: Peer[] = [
     {
@@ -106,15 +113,25 @@ export function createDemoBridge(): Bridge {
       }
     },
     async pickFolder() {
-      push('DEMO', 'Pemilih folder hanya tersedia saat aplikasi berjalan.', 'warn')
-      return DEFAULT_FOLDER
+      const folder = demoFolders[pickCount % demoFolders.length] ?? 'D:\\arsip'
+      pickCount += 1
+      push('DEMO', `Mode demo: folder ${folder} dipilih.`, 'warn')
+      return folder
     },
     async startShare(config) {
-      if (session) throw new Error('Sudah ada sesi berjalan.')
+      const key = config.folder.toLowerCase()
+      if (key.includes('gagal') && !failedOnce.has(key)) {
+        failedOnce.add(key)
+        await wait(200)
+        throw new Error('Mode demo: folder ini sengaja gagal dibagikan.')
+      }
+      if (sessions.some((item) => item.port === config.port)) {
+        throw new Error(`Port ${config.port} sudah dipakai folder lain.`)
+      }
       await wait(350)
       const token = `demo${Math.random().toString(36).slice(2, 8)}`
       const folderName = config.folder.split(/[\\/]/).filter(Boolean).pop() ?? 'folder'
-      session = {
+      const created: ShareSession = {
         folder: config.folder,
         folderName,
         port: config.port,
@@ -128,18 +145,20 @@ export function createDemoBridge(): Bridge {
         startedAtMs: Date.now(),
         urls: [`http://192.168.1.10:${config.port}/${token}`],
       }
-      share.emit(session)
+      sessions = [...sessions, created]
+      share.emit(sessions)
       push('SHARE', `Mode demo: sesi untuk ${config.folder} dibuat tanpa server sungguhan.`, 'warn')
-      return session
+      return created
     },
-    async stopShare() {
-      if (!session) return
-      session = null
-      share.emit(null)
-      push('SHARE', 'Sesi demo dihentikan.', 'info')
+    async stopShare(port) {
+      const found = sessions.find((item) => item.port === port)
+      if (!found) return
+      sessions = sessions.filter((item) => item.port !== port)
+      share.emit(sessions)
+      push('SHARE', `Sesi demo di port ${port} dihentikan.`, 'info')
     },
     async shareStatus() {
-      return session
+      return sessions
     },
     async listPeers() {
       return currentPeers()
@@ -165,6 +184,7 @@ export function createDemoBridge(): Bridge {
         { drive: request.drive, unc, state: 'mounted' },
       ]
       push('MOUNT', `Mode demo: ${request.drive}: dipetakan ke ${unc}.`, 'warn')
+      mountsChanged.emit()
       return { ok: true, code: 'OK', message: 'Mode demo: drive disimulasikan.', drive: request.drive, unc }
     },
     async unmountDrive(drive: string): Promise<MountResult> {
@@ -175,6 +195,7 @@ export function createDemoBridge(): Bridge {
       await wait(250)
       mounts = mounts.filter((record) => record.drive !== drive)
       push('MOUNT', `Mode demo: ${drive}: dilepas.`, 'warn')
+      mountsChanged.emit()
       return { ok: true, code: 'OK', message: 'Mode demo: drive dilepas.', drive }
     },
     async listMounts() {
@@ -191,6 +212,29 @@ export function createDemoBridge(): Bridge {
     async openPath() {
       push('DEMO', 'Mode demo: membuka path hanya tersedia di aplikasi.', 'warn')
     },
+    async checkFolders(paths: string[]) {
+      return paths.map((path) => !path.toLowerCase().startsWith('z:'))
+    },
+    async shellMenuEnabled() {
+      return shellMenu
+    },
+    async setShellMenu(enabled: boolean) {
+      shellMenu = enabled
+      push('DEMO', `Mode demo: menu klik kanan ${enabled ? 'diaktifkan' : 'dimatikan'}.`, 'warn')
+      return shellMenu
+    },
+    async notifyMissingFolder(folder: string) {
+      push('DEMO', `Mode demo: folder ${folder} hilang.`, 'warn')
+    },
+    async notifyMessage(title: string, body: string) {
+      push('DEMO', `Mode demo: ${title}. ${body}`, 'warn')
+    },
+    async takeShareRequests() {
+      return []
+    },
+    async acknowledgeShareRequest() {
+      return
+    },
     onActivity(listener) {
       return activity.on(listener)
     },
@@ -199,8 +243,20 @@ export function createDemoBridge(): Bridge {
       return peers.on(listener)
     },
     onShareState(listener) {
-      listener(session)
+      listener(sessions)
       return share.on(listener)
+    },
+    onShareRequest(listener) {
+      return shareRequest.on(listener)
+    },
+    onMountsChanged(listener) {
+      return mountsChanged.on(listener)
+    },
+    onStartAll() {
+      return () => undefined
+    },
+    onHighlightFolder() {
+      return () => undefined
     },
   }
 }

@@ -1,4 +1,6 @@
-//! Satu sesi bagikan: bind port, jalankan server WebDAV, kirim beacon LAN.
+//! Sesi bagikan per folder: bind port, jalankan server WebDAV, kirim beacon LAN.
+//! Satu proses bisa membuka beberapa sesi, masing-masing dengan port, token,
+//! dan kode pairing sendiri.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -6,7 +8,6 @@ use std::sync::Arc;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
-use tauri::Emitter;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
@@ -84,7 +85,7 @@ impl Running {
 
 #[derive(Default)]
 pub struct ShareState {
-    pub inner: Mutex<Option<Running>>,
+    pub inner: Mutex<Vec<Running>>,
 }
 
 impl ShareState {
@@ -119,8 +120,11 @@ pub async fn start(
     }
 
     let mut guard = state.inner.lock().await;
-    if guard.is_some() {
-        return Err("Sesi bagikan sudah berjalan. Hentikan dulu.".to_string());
+    if guard.iter().any(|running| running.port == config.port) {
+        return Err(format!(
+            "Port {} sudah dipakai folder lain. Pilih port lain.",
+            config.port
+        ));
     }
 
     let listener = TcpListener::bind(("0.0.0.0", config.port))
@@ -194,31 +198,13 @@ pub async fn start(
         urls,
     };
 
-    let _ = app.emit_share(session.clone());
-    activity(
-        app,
-        "SHARE",
-        format!(
-            "Folder {} dibagikan di port {}. {}",
-            folder_name,
-            config.port,
-            if config.read_only {
-                "Mode hanya baca."
-            } else {
-                "Mode baca tulis."
-            }
-        ),
-        "ok",
-        Some(unc.clone()),
-    );
-
-    *guard = Some(Running {
+    guard.push(Running {
         folder: session.folder.clone(),
-        folder_name,
+        folder_name: session.folder_name.clone(),
         port: config.port,
         token: session.token.clone(),
         pairing_code: session.pairing_code.clone(),
-        unc,
+        unc: session.unc.clone(),
         read_only: config.read_only,
         discoverable: config.discoverable,
         allowed_ips: session.allowed_ips.clone(),
@@ -229,14 +215,37 @@ pub async fn start(
         beacon,
     });
 
+    let sessions: Vec<ShareSession> = guard.iter().map(Running::session).collect();
+    drop(guard);
+
+    emit_sessions(app, &sessions);
+    activity(
+        app,
+        "SHARE",
+        format!(
+            "Folder {} dibagikan di port {}. {}",
+            session.folder_name,
+            config.port,
+            if config.read_only {
+                "Mode hanya baca."
+            } else {
+                "Mode baca tulis."
+            }
+        ),
+        "ok",
+        Some(session.unc.clone()),
+    );
+
     Ok(session)
 }
 
-pub async fn stop(app: &tauri::AppHandle, state: &ShareState) -> Result<(), String> {
+pub async fn stop(app: &tauri::AppHandle, state: &ShareState, port: u16) -> Result<(), String> {
     let mut guard = state.inner.lock().await;
-    let Some(mut running) = guard.take() else {
-        return Ok(());
+    let Some(index) = guard.iter().position(|running| running.port == port) else {
+        return Err(format!("Sesi di port {port} tidak ditemukan."));
     };
+    let mut running = guard.remove(index);
+    let folder_name = running.folder_name.clone();
     if let Some(stop) = running.server.stop.take() {
         let _ = stop.send(());
     }
@@ -244,25 +253,55 @@ pub async fn stop(app: &tauri::AppHandle, state: &ShareState) -> Result<(), Stri
         beacon.abort();
     }
     running.server.task.abort();
-    activity(app, "SHARE", "Sesi bagikan dihentikan.", "info", None);
-    let _: Result<(), _> = app.emit("rdrive://share", Option::<ShareSession>::None);
+    let sessions: Vec<ShareSession> = guard.iter().map(Running::session).collect();
+    drop(guard);
+    activity(
+        app,
+        "SHARE",
+        format!("Folder {folder_name} di port {port} berhenti dibagikan."),
+        "info",
+        None,
+    );
+    emit_sessions(app, &sessions);
     Ok(())
 }
 
-pub async fn status(state: &ShareState) -> Option<ShareSession> {
-    let guard = state.inner.lock().await;
-    guard.as_ref().map(|running| running.session())
-}
-
-trait EmitShare {
-    fn emit_share(&self, session: ShareSession) -> Result<(), tauri::Error>;
-}
-
-impl EmitShare for tauri::AppHandle {
-    fn emit_share(&self, session: ShareSession) -> Result<(), tauri::Error> {
-        use tauri::Emitter;
-        self.emit("rdrive://share", Some(session))
+/// Menghentikan semua sesi sekaligus. Dipakai aksi tray.
+pub async fn stop_all(app: &tauri::AppHandle, state: &ShareState) -> Result<usize, String> {
+    let mut guard = state.inner.lock().await;
+    let running = std::mem::take(&mut *guard);
+    let count = running.len();
+    for mut item in running {
+        if let Some(stop) = item.server.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(beacon) = item.beacon.take() {
+            beacon.abort();
+        }
+        item.server.task.abort();
     }
+    drop(guard);
+    emit_sessions(app, &[]);
+    if count > 0 {
+        activity(
+            app,
+            "SHARE",
+            format!("{count} sesi bagikan dihentikan dari tray."),
+            "info",
+            None,
+        );
+    }
+    Ok(count)
+}
+
+pub async fn status(state: &ShareState) -> Vec<ShareSession> {
+    let guard = state.inner.lock().await;
+    guard.iter().map(Running::session).collect()
+}
+
+fn emit_sessions(app: &tauri::AppHandle, sessions: &[ShareSession]) {
+    use tauri::Emitter;
+    let _ = app.emit("rdrive://share", sessions.to_vec());
 }
 
 fn random_token(length: usize) -> String {

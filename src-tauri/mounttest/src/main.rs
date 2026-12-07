@@ -2,6 +2,28 @@
 
 #![allow(dead_code)]
 
+// mount.rs memakai crate::dav::random_hex untuk nama skrip UAC. Crate uji ini
+// tidak memuat server WebDAV, jadi helper itu disediakan minimal di sini.
+mod dav {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    pub fn random_hex(bytes: usize) -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut state = nanos ^ (std::process::id() as u64);
+        let mut out = String::with_capacity(bytes * 2);
+        for _ in 0..bytes {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            out.push_str(&format!("{:02x}", (state >> 33) as u8));
+        }
+        out
+    }
+}
+
 #[path = "../../src/proc.rs"]
 mod proc;
 
