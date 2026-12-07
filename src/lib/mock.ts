@@ -229,6 +229,23 @@ export function createDemoBridge(): Bridge {
     async notifyMessage(title: string, body: string) {
       push('DEMO', `Mode demo: ${title}. ${body}`, 'warn')
     },
+    async exportPresets() {
+      push('DEMO', 'Mode demo: preset diekspor.', 'warn')
+      return 'D:\\demo-preset.json'
+    },
+    async importPresets() {
+      push('DEMO', 'Mode demo: preset diimpor dari berkas contoh.', 'warn')
+      return JSON.stringify({
+        app: 'r-drive',
+        version: 1,
+        pathPresets: {
+          'd:\\impor': { port: 8051, readOnly: false, discoverable: true, allowedIps: [] },
+        },
+        namedPresets: [
+          { name: 'Impor uji', port: 8050, readOnly: true, discoverable: false, allowedIps: [] },
+        ],
+      })
+    },
     async takeShareRequests() {
       return []
     },
@@ -256,6 +273,9 @@ export function createDemoBridge(): Bridge {
       return () => undefined
     },
     onHighlightFolder() {
+      return () => undefined
+    },
+    onOpenPresets() {
       return () => undefined
     },
   }

@@ -148,12 +148,45 @@ fn set_shell_menu(enabled: bool) -> Result<bool, String> {
 #[tauri::command]
 fn notify_missing_folder(app: AppHandle, folder: String) -> Result<(), String> {
     let (title, body) = missing_folder_notice(&folder);
-    show_notification(&app, &title, &body, Some(&folder))
+    show_notification(&app, &title, &body, Some(&folder), true)
 }
 
 #[tauri::command]
 fn notify_message(app: AppHandle, title: String, body: String) -> Result<(), String> {
-    show_notification(&app, &title, &body, None)
+    show_notification(&app, &title, &body, None, false)
+}
+
+#[tauri::command]
+fn export_presets(app: AppHandle, contents: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("JSON", &["json"])
+        .set_file_name("r-drive-preset.json")
+        .blocking_save_file();
+    let Some(path) = picked.and_then(|value| value.into_path().ok()) else {
+        return Ok(None);
+    };
+    std::fs::write(&path, contents)
+        .map_err(|error| format!("Preset tidak bisa ditulis: {error}"))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn import_presets(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("JSON", &["json"])
+        .blocking_pick_file();
+    let Some(path) = picked.and_then(|value| value.into_path().ok()) else {
+        return Ok(None);
+    };
+    std::fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|error| format!("Berkas preset tidak bisa dibaca: {error}"))
 }
 
 fn show_notification(
@@ -161,11 +194,15 @@ fn show_notification(
     title: &str,
     body: &str,
     folder: Option<&str>,
+    action: bool,
 ) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     let mut builder = app.notification().builder().title(title).body(body);
     if let Some(folder) = folder {
         builder = builder.extra("folder", folder.to_string());
+    }
+    if action {
+        builder = builder.action_type_id("rdrive-missing");
     }
     let result = builder.show().map_err(|error| error.to_string());
     match &result {
@@ -228,13 +265,19 @@ fn refresh_tray(app: &AppHandle, running: usize) {
     else {
         return;
     };
+    let Ok(presets) = MenuItem::with_id(app, "presets", "Kelola preset", true, None::<&str>) else {
+        return;
+    };
     let Ok(show) = MenuItem::with_id(app, "show", "Buka jendela", true, None::<&str>) else {
         return;
     };
     let Ok(quit) = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>) else {
         return;
     };
-    if let Ok(menu) = Menu::with_items(app, &[&status, &start_all, &stop_all, &show, &quit]) {
+    if let Ok(menu) = Menu::with_items(
+        app,
+        &[&status, &start_all, &stop_all, &presets, &show, &quit],
+    ) {
         let _ = tray.set_menu(Some(menu));
     }
     let _ = tray.set_tooltip(Some(tooltip));
@@ -255,6 +298,7 @@ async fn stop_all_from_tray(app: &AppHandle) {
             "Hentikan semua selesai",
             &format!("{count} folder berhenti dibagikan."),
             None,
+            false,
         );
     }
     let running = share::status(state.inner()).await.len();
@@ -487,6 +531,8 @@ pub fn run() {
             set_shell_menu,
             notify_missing_folder,
             notify_message,
+            export_presets,
+            import_presets,
             take_share_requests,
             acknowledge_share_request,
             pair_peer
@@ -500,7 +546,12 @@ pub fn run() {
             discovery::spawn_listener(handle.clone(), state);
 
             {
-                use tauri_plugin_notification::NotificationExt;
+                use tauri_plugin_notification::{Action, ActionType, NotificationExt};
+                let _ = app.notification().register_action_types(vec![
+                    ActionType::builder("rdrive-missing")
+                        .actions(vec![Action::builder("open", "Buka").build()])
+                        .build(),
+                ]);
                 let action_handle = handle.clone();
                 let _ = app.notification().on_action(move |action| {
                     let folder = action
@@ -534,6 +585,10 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             stop_all_from_tray(&handle).await;
                         });
+                    }
+                    "presets" => {
+                        show_main_window(app);
+                        let _ = app.emit("rdrive://open-presets", ());
                     }
                     _ => {}
                 })

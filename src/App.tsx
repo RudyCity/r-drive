@@ -37,6 +37,7 @@ export function App() {
   const [incoming, setIncoming] = useState<string[]>([])
   const [startAllSignal, setStartAllSignal] = useState(0)
   const [highlight, setHighlight] = useState<{ folder: string; at: number } | null>(null)
+  const [openPresetsSignal, setOpenPresetsSignal] = useState(0)
   const [peers, setPeers] = useState<Peer[]>([])
   const [activities, setActivities] = useState<ActivityEntry[]>([])
   const [theme, setTheme] = useState<Theme>(initialTheme)
@@ -112,6 +113,9 @@ export function App() {
     const offHighlight = bridge.onHighlightFolder((folder) => {
       setHighlight({ folder, at: Date.now() })
     })
+    const offOpenPresets = bridge.onOpenPresets(() => {
+      setOpenPresetsSignal((current) => current + 1)
+    })
     void bridge
       .listPeers()
       .then(setPeers)
@@ -138,6 +142,7 @@ export function App() {
       offRequest()
       offStartAll()
       offHighlight()
+      offOpenPresets()
     }
   }, [bridge, pushActivity])
 
@@ -220,6 +225,7 @@ export function App() {
           onIncomingHandled={() => setIncoming((current) => current.slice(1))}
           startAllSignal={startAllSignal}
           highlight={highlight}
+          openPresetsSignal={openPresetsSignal}
         />
         <span className="route-marker" aria-hidden="true">
           {'\u25B8'}

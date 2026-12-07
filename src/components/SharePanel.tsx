@@ -59,6 +59,7 @@ export interface SharePanelProps {
   onIncomingHandled: () => void
   startAllSignal: number
   highlight: { folder: string; at: number } | null
+  openPresetsSignal: number
 }
 
 const FOLDERS_KEY = 'rdrive.folders'
@@ -240,6 +241,7 @@ export function SharePanel({
   onIncomingHandled,
   startAllSignal,
   highlight,
+  openPresetsSignal,
 }: SharePanelProps) {
   const [folders, setFolders] = useState<ShareFolder[]>(() => parseFolders(readStore(FOLDERS_KEY)))
   const [presets, setPresets] = useState<Record<string, Preset>>(() =>
@@ -266,6 +268,8 @@ export function SharePanel({
   const [presetName, setPresetName] = useState('')
   const [presetError, setPresetError] = useState<string | null>(null)
   const [presetNotice, setPresetNotice] = useState<string | null>(null)
+  const [presetFileNotice, setPresetFileNotice] = useState<string | null>(null)
+  const [presetFileError, setPresetFileError] = useState<string | null>(null)
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
   const checkSeq = useRef(0)
   const foldersRef = useRef(folders)
@@ -429,6 +433,14 @@ export function SharePanel({
     const timer = setTimeout(() => setHighlightedId(null), 4000)
     return () => clearTimeout(timer)
   }, [highlight])
+
+  // Aksi tray "Kelola preset".
+  useEffect(() => {
+    if (openPresetsSignal === 0) return
+    setPresetFileNotice(null)
+    setPresetFileError(null)
+    setPresetManagerOpen(true)
+  }, [openPresetsSignal])
 
   // Notifikasi hanya sekali saat folder berjalan berubah dari ada menjadi hilang.
   useEffect(() => {
@@ -661,6 +673,68 @@ export function SharePanel({
       delete next[key]
       return next
     })
+  }
+
+  const exportPresetFile = async () => {
+    setBusy('preset-export')
+    setPresetFileError(null)
+    setPresetFileNotice(null)
+    try {
+      const payload = {
+        app: 'r-drive',
+        version: 1,
+        pathPresets: presets,
+        namedPresets: namedPresets.map((preset) => ({
+          name: preset.name,
+          port: preset.port,
+          readOnly: preset.readOnly,
+          discoverable: preset.discoverable,
+          allowedIps: preset.allowedIps,
+        })),
+      }
+      const path = await bridge.exportPresets(JSON.stringify(payload, null, 2))
+      if (path) setPresetFileNotice(`Preset diekspor ke ${path}.`)
+    } catch (cause) {
+      setPresetFileError(cause instanceof Error ? cause.message : 'Preset gagal diekspor.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const importPresetFile = async () => {
+    setBusy('preset-import')
+    setPresetFileError(null)
+    setPresetFileNotice(null)
+    try {
+      const raw = await bridge.importPresets()
+      if (!raw) return
+      const parsed = JSON.parse(raw) as {
+        pathPresets?: unknown
+        namedPresets?: unknown
+      }
+      const importedPaths = parsePresets(JSON.stringify(parsed.pathPresets ?? {}))
+      const importedNamed = parseNamedPresets(
+        JSON.stringify(parsed.namedPresets ?? []),
+      ).map((preset) => ({ ...preset, id: newId() }))
+      if (Object.keys(importedPaths).length === 0 && importedNamed.length === 0) {
+        throw new Error('Berkas tidak berisi preset yang dikenali.')
+      }
+      setPresets((current) => ({ ...current, ...importedPaths }))
+      setNamedPresets((current) => {
+        const importedNames = new Set(importedNamed.map((preset) => preset.name.toLowerCase()))
+        return [
+          ...current.filter((preset) => !importedNames.has(preset.name.toLowerCase())),
+          ...importedNamed,
+        ]
+      })
+      setPresetFileNotice(
+        `Impor selesai: ${Object.keys(importedPaths).length} preset path, ${importedNamed.length} preset bernama.`,
+      )
+    } catch (cause) {
+      setPresetFileError(cause instanceof Error ? cause.message : 'Berkas preset tidak bisa diimpor.')
+    } finally {
+      setBusy(null)
+    }
   }
 
   const onIntervalChange = (value: string) => {
@@ -1185,7 +1259,11 @@ export function SharePanel({
             <Button
               size="sm"
               variant="quiet"
-              onClick={() => setPresetManagerOpen(true)}
+              onClick={() => {
+                setPresetFileNotice(null)
+                setPresetFileError(null)
+                setPresetManagerOpen(true)
+              }}
               disabled={busy !== null}
             >
               Kelola preset
@@ -1464,7 +1542,32 @@ export function SharePanel({
               )}
             </div>
 
+            {presetFileNotice ? <p className="field-hint">{presetFileNotice}</p> : null}
+            {presetFileError ? (
+              <p className="field-error" role="alert">
+                {presetFileError}
+              </p>
+            ) : null}
+
             <div className="dialog-actions">
+              <Button
+                variant="quiet"
+                onClick={() => void exportPresetFile()}
+                disabled={
+                  busy !== null ||
+                  (Object.keys(presets).length === 0 && namedPresets.length === 0)
+                }
+              >
+                {busy === 'preset-export' ? 'Mengekspor...' : 'Ekspor'}
+              </Button>
+              <Button
+                variant="quiet"
+                onClick={() => void importPresetFile()}
+                disabled={busy !== null}
+              >
+                {busy === 'preset-import' ? 'Mengimpor...' : 'Impor'}
+              </Button>
+              <span className="spacer" />
               <Button autoFocus onClick={() => setPresetManagerOpen(false)}>
                 Tutup
               </Button>

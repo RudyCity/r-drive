@@ -101,6 +101,8 @@ export interface Bridge {
   setShellMenu(enabled: boolean): Promise<boolean>
   notifyMissingFolder(folder: string): Promise<void>
   notifyMessage(title: string, body: string): Promise<void>
+  exportPresets(contents: string): Promise<string | null>
+  importPresets(): Promise<string | null>
   takeShareRequests(): Promise<string[]>
   acknowledgeShareRequest(path: string): Promise<void>
   onActivity(listener: (event: ActivityEvent) => void): () => void
@@ -110,4 +112,5 @@ export interface Bridge {
   onMountsChanged(listener: () => void): () => void
   onStartAll(listener: () => void): () => void
   onHighlightFolder(listener: (folder: string) => void): () => void
+  onOpenPresets(listener: () => void): () => void
 }

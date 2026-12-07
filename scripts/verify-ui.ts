@@ -444,6 +444,30 @@ await step('Kelola preset bisa dilihat dan dihapus', async () => {
   return 'preset bernama terlihat lalu terhapus'
 })
 
+await step('Impor dan ekspor preset lewat berkas JSON', async () => {
+  await page.getByRole('button', { name: 'Kelola preset' }).click()
+  await page.waitForSelector('#preset-manager-title')
+  const dialog = page.locator('[role="dialog"]').filter({ hasText: 'Kelola preset' })
+  await dialog.getByRole('button', { name: 'Impor' }).click()
+  await page.waitForFunction(
+    () => document.querySelector('[role="dialog"]')?.textContent?.includes('Impor uji'),
+    undefined,
+    { timeout: 5000 },
+  )
+  const imported = await dialog.innerText()
+  if (!imported.includes('Impor selesai') || !imported.includes('d:\\impor')) {
+    throw new Error(`isi setelah impor: ${imported.slice(0, 160)}`)
+  }
+  await dialog.getByRole('button', { name: 'Ekspor' }).click()
+  await page.waitForFunction(
+    () => document.querySelector('[role="dialog"]')?.textContent?.includes('diekspor'),
+    undefined,
+    { timeout: 5000 },
+  )
+  await dialog.getByRole('button', { name: 'Tutup' }).click()
+  return 'impor menambah preset, ekspor memberi path'
+})
+
 await step('Interval cek folder bisa diatur dan tersimpan', async () => {
   await page.fill('#check-interval', '45')
   await page.locator('#check-interval').blur()

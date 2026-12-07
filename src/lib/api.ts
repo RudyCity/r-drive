@@ -56,6 +56,9 @@ function createTauriBridge(): Bridge {
       invoke<void>('notify_missing_folder', { folder }),
     notifyMessage: (title: string, body: string) =>
       invoke<void>('notify_message', { title, body }),
+    exportPresets: (contents: string) =>
+      invoke<string | null>('export_presets', { contents }),
+    importPresets: () => invoke<string | null>('import_presets'),
     takeShareRequests: () => invoke<string[]>('take_share_requests'),
     acknowledgeShareRequest: (path: string) =>
       invoke<void>('acknowledge_share_request', { path }),
@@ -66,6 +69,7 @@ function createTauriBridge(): Bridge {
     onMountsChanged: (listener) => subscribe<null>('rdrive://mounts-changed', () => listener()),
     onStartAll: (listener) => subscribe<null>('rdrive://start-all', () => listener()),
     onHighlightFolder: (listener) => subscribe<string>('rdrive://highlight-folder', listener),
+    onOpenPresets: (listener) => subscribe<null>('rdrive://open-presets', () => listener()),
   }
 }
 

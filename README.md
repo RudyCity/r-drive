@@ -45,16 +45,19 @@ COPY, PROPPATCH, LOCK, UNLOCK, termasuk permintaan Range untuk file besar.
 - Folder yang path-nya hilang ditandai **folder tidak ditemukan** dan tombol Mulai dinonaktifkan.
   Pemeriksaan jalan saat aplikasi dibuka, saat daftar berubah, saat jendela kembali fokus, dan
   pada interval yang bisa diatur (5 sampai 3600 detik, default 30). Kalau folder yang sedang
-  dibagikan hilang, Windows menampilkan notifikasi; klik toast membuka jendela dan menyorot
-  kartunya selama toast masih tampil.
+  dibagikan hilang, Windows menampilkan notifikasi dengan tombol **Buka**; klik tombol atau
+  body toast membuka jendela dan menyorot kartunya selama toast masih tampil.
 - Pengaturan terakhir per path diingat sebagai preset: saat folder itu ditambahkan lagi, port,
   mode, siaran LAN, dan batas IP-nya otomatis terisi. Preset bernama juga bisa disimpan dan
-  dipakai lintas folder. Dialog **Kelola preset** menampilkan serta menghapus keduanya.
+  dipakai lintas folder. Dialog **Kelola preset** menampilkan serta menghapus keduanya, dan
+  bisa mengekspor atau mengimpor preset sebagai berkas JSON. Impor menggabungkan preset;
+  path atau nama yang sama ditimpa versi impor.
 - Kegagalan Mulai, Hentikan, atau Hapus tampil di kartu folder yang bersangkutan, bukan sebagai
   satu alert global. Error hilang sendiri setelah 10 detik dan punya tombol **Coba lagi**.
 - Sakelar **Menu klik kanan Explorer** di panel Bagikan, default aktif.
 - Tooltip dan menu tray menampilkan jumlah folder yang sedang berjalan, plus aksi
-  **Mulai semua folder** dan **Hentikan semua folder**. Keduanya mengirim notifikasi saat selesai.
+  **Mulai semua folder**, **Hentikan semua folder**, dan **Kelola preset**. Aksi batch
+  mengirim notifikasi saat selesai.
 - Daftar folder disimpan, jadi tetap ada setelah aplikasi ditutup. Token dan kode pairing
   tetap dibuat baru setiap sesi.
 - Kode pairing 6 digit per sesi. PC tujuan harus mengetik kode itu sebelum token dikirim.
@@ -182,8 +185,8 @@ r-drive.exe --unmount-drive G:
 - Menu klik kanan baru aktif setelah aplikasi dijalankan sekali. Uninstaller menghapus
   entri HKCU yang dipasang aplikasi, termasuk preferensi sakelar menunya. Di Windows 11,
   menu ini ada di daftar **Show more options** karena memakai verb registry lama.
-- Klik notifikasi folder hilang hanya dilaporkan Windows selama toast masih tampil. Setelah
-  toast pindah ke Action Center, klik tidak memicu sorotan kartu.
+- Klik body atau tombol **Buka** pada notifikasi folder hilang hanya dilaporkan Windows selama
+  toast masih tampil. Setelah toast pindah ke Action Center, klik tidak memicu sorotan kartu.
 - Interval pemeriksaan folder dibatasi 5 sampai 3600 detik. Nilai di luar rentang itu ditolak.
 
 ## Verifikasi
@@ -191,7 +194,7 @@ r-drive.exe --unmount-drive G:
 ```bash
 bun run build            # tsc + vite build
 bun run check:ui         # aturan teks dan warna
-bun run verify:ui        # Playwright: 52 cek klik-through, screenshot di verification/
+bun run verify:ui        # Playwright: 53 cek klik-through, screenshot di verification/
 bun run verify:contrast  # kontras WCAG AA dua tema + target sentuh 44px
 ```
 
